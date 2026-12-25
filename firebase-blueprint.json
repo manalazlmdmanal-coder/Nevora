@@ -1,0 +1,114 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User preferences and non-PII display settings for NOVERA.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "uiLanguage": { "type": "string", "enum": ["ar", "en", "fr", "es", "ko", "ja", "zh"] },
+        "readingScale": { "type": "string", "enum": ["sm", "md", "lg"] },
+        "chatBackdropEnabled": { "type": "boolean" },
+        "ageTier": { "type": "string", "enum": ["standard", "adult18"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "uiLanguage", "readingScale", "chatBackdropEnabled", "createdAt", "updatedAt"]
+    },
+    "PrivateAccount": {
+      "title": "PrivateAccount",
+      "description": "Owner-only PII record containing the user's Google email.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "CharacterDoc": {
+      "title": "CharacterDoc",
+      "description": "User-created public or private roleplay character card (never stores base64 images).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["calm", "cold", "fiery", "chaotic", "teasing", "custom"] },
+        "universe": { "type": "string", "enum": ["anime", "manhwa", "celebrity", "realistic"] },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "origin": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "maxLength": 300 },
+        "scenario": { "type": "string", "maxLength": 2500 },
+        "personality": { "type": "string", "maxLength": 1500 },
+        "greeting": { "type": "string", "maxLength": 1500 },
+        "voicePrompt": { "type": "string", "maxLength": 4000 },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "imageFocus": { "type": "number" },
+        "accentColor": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "category", "universe", "visibility", "scenario", "personality", "voicePrompt", "accentColor", "createdAt", "updatedAt"]
+    },
+    "ConversationDoc": {
+      "title": "ConversationDoc",
+      "description": "Owner-only conversation state and long-term character memory.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "characterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "replyLanguageMode": { "type": "string", "enum": ["auto", "ar", "en", "fr", "es", "ko", "ja", "zh"] },
+        "narrativeStyle": { "type": "string", "enum": ["story", "balanced", "casual"] },
+        "lastDetectedLanguage": { "type": "string", "enum": ["ar", "en", "fr", "es", "ko", "ja", "zh"] },
+        "currentMood": { "type": "string", "enum": ["calm", "cold", "annoyed", "chaotic", "amused", "soft", "intrigued"] },
+        "memoryNotes": { "type": "string", "maxLength": 5000 },
+        "userPersona": { "type": "string", "maxLength": 1000 },
+        "lastSummarizedCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "characterId", "replyLanguageMode", "narrativeStyle", "lastDetectedLanguage", "currentMood", "memoryNotes", "userPersona", "updatedAt"]
+    },
+    "MessageDoc": {
+      "title": "MessageDoc",
+      "description": "Single message inside an owner-only conversation subcollection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "characterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 6000 },
+        "language": { "type": "string", "enum": ["ar", "en", "fr", "es", "ko", "ja", "zh"] },
+        "dir": { "type": "string", "enum": ["rtl", "ltr"] },
+        "mood": { "type": "string", "enum": ["calm", "cold", "annoyed", "chaotic", "amused", "soft", "intrigued"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "characterId", "role", "content", "language", "dir", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user UI preferences and display profile."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateAccount" },
+      "description": "Owner-only PII document storing verified Google email."
+    },
+    "/characters/{characterId}": {
+      "schema": { "$ref": "#/entities/CharacterDoc" },
+      "description": "User-created characters supporting public discovery and private owner-only visibility."
+    },
+    "/users/{userId}/conversations/{characterId}": {
+      "schema": { "$ref": "#/entities/ConversationDoc" },
+      "description": "Owner-only conversation settings, user persona, and long-term character memory."
+    },
+    "/users/{userId}/conversations/{characterId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/MessageDoc" },
+      "description": "Owner-only chat message log stored as a scalable subcollection."
+    }
+  }
+}

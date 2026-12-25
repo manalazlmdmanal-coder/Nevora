@@ -1,0 +1,316 @@
+import { useMemo, useState } from 'react';
+import { Globe, Lock, Pencil, Plus, Search, X } from 'lucide-react';
+import type {
+  CharacterCategory,
+  CharacterProfile,
+  CharacterUniverse,
+  CharacterVisibility,
+  ConversationRecord,
+  SupportedLanguage,
+} from '../types/novera';
+import { getLanguageMeta } from '../lib/languageDetect';
+import { UI_TRANSLATIONS } from '../i18n/translations';
+import {
+  EXTRA_LABELS,
+  getCategoryLabel,
+  getUniverseLabel,
+  getVisibilityLabel,
+  STUDIO_UPGRADE_LABELS,
+} from '../lib/extraLabels';
+import { CharacterAvatar } from './CharacterAvatar';
+
+interface CharactersViewProps {
+  characters: CharacterProfile[];
+  conversations: Record<string, ConversationRecord>;
+  uiLanguage: SupportedLanguage;
+  onSelectCharacter: (characterId: string) => void;
+  onOpenCreateModal: () => void;
+  onEditCharacter: (character: CharacterProfile) => void;
+}
+
+const UNIVERSE_FILTERS: Array<'all' | CharacterUniverse> = [
+  'all',
+  'manhwa',
+  'anime',
+  'celebrity',
+  'realistic',
+];
+
+const ARCHETYPE_FILTERS: Array<'all' | CharacterCategory> = [
+  'all',
+  'cold',
+  'fiery',
+  'chaotic',
+  'calm',
+  'teasing',
+];
+
+const VISIBILITY_FILTERS: Array<'all' | CharacterVisibility> = ['all', 'public', 'private'];
+
+function matchesCharacterQuery(
+  char: CharacterProfile,
+  q: string,
+  uiLanguage: SupportedLanguage
+): boolean {
+  if (!q) return true;
+  const vis = char.visibility ?? 'public';
+  const haystack = [
+    char.name,
+    ...Object.values(char.origin),
+    ...Object.values(char.role),
+    ...Object.values(char.scenario),
+    ...Object.values(char.personality),
+    ...char.traits.flatMap((tr) => Object.values(tr)),
+    getUniverseLabel(char.universe, uiLanguage),
+    getUniverseLabel(char.universe, 'en'),
+    getUniverseLabel(char.universe, 'ar'),
+    getCategoryLabel(char.category, uiLanguage),
+    getCategoryLabel(char.category, 'en'),
+    getCategoryLabel(char.category, 'ar'),
+    getVisibilityLabel(vis, uiLanguage),
+    vis,
+    vis === 'private' ? 'خاصة' : 'عامة',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  return haystack.includes(q);
+}
+
+export function CharactersView({
+  characters,
+  conversations,
+  uiLanguage,
+  onSelectCharacter,
+  onOpenCreateModal,
+  onEditCharacter,
+}: CharactersViewProps) {
+  const t = UI_TRANSLATIONS[uiLanguage];
+  const extra = EXTRA_LABELS[uiLanguage];
+  const u = STUDIO_UPGRADE_LABELS[uiLanguage];
+  const [query, setQuery] = useState('');
+  const [universe, setUniverse] = useState<'all' | CharacterUniverse>('all');
+  const [category, setCategory] = useState<'all' | CharacterCategory>('all');
+  const [visibilityFilter, setVisibilityFilter] = useState<'all' | CharacterVisibility>('all');
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return characters.filter((char) => {
+      const charVis = char.visibility ?? 'public';
+      if (universe !== 'all' && char.universe !== universe) return false;
+      if (category !== 'all' && char.category !== category) return false;
+      if (visibilityFilter !== 'all' && charVis !== visibilityFilter) return false;
+      return matchesCharacterQuery(char, q, uiLanguage);
+    });
+  }, [characters, universe, category, visibilityFilter, query, uiLanguage]);
+
+  return (
+    <main className="mx-auto w-full max-w-6xl px-4 py-8 md:px-8 md:py-10">
+      <div className="flex flex-col gap-5 border-b border-white/[0.08] pb-7 md:flex-row md:items-end md:justify-between">
+        <div className="max-w-2xl">
+          <h1 className="text-balance text-2xl font-semibold tracking-tight text-white md:text-3xl">
+            {t.charactersHeading}
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-[#A1A1AA]">{t.charactersSubheading}</p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenCreateModal}
+          className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-white px-4 text-sm font-medium text-[#0C0D10] transition-opacity hover:opacity-90 whitespace-nowrap shrink-0"
+        >
+          <Plus className="h-4 w-4" />
+          <span>{t.createCharacterButton}</span>
+        </button>
+      </div>
+
+      {/* Prominent Search + Universe, Archetype & Public/Private Filters */}
+      <div className="mt-6 space-y-3">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="relative w-full md:max-w-md">
+            <Search className="pointer-events-none absolute top-1/2 h-4 w-4 -translate-y-1/2 text-[#71717A] start-3.5" />
+            <input
+              type="text"
+              dir="auto"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={extra.searchCharactersPlaceholder}
+              className="h-11 w-full rounded-xl border border-white/15 bg-[#14161B] ps-10 pe-9 text-sm text-white placeholder:text-[#71717A] outline-none transition-colors focus:border-white/40"
+            />
+            {query ? (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label={u.clearSearchLabel}
+                className="absolute top-1/2 -translate-y-1/2 rounded-md p-1 text-[#71717A] hover:bg-white/10 hover:text-white end-2.5"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-white/[0.05] p-1">
+            {UNIVERSE_FILTERS.map((uOpt) => {
+              const active = universe === uOpt;
+              return (
+                <button
+                  key={uOpt}
+                  type="button"
+                  onClick={() => setUniverse(uOpt)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-white text-[#0C0D10]'
+                      : 'text-[#A1A1AA] hover:text-white'
+                  }`}
+                >
+                  {getUniverseLabel(uOpt, uiLanguage)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {ARCHETYPE_FILTERS.map((cat) => {
+              const active = category === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategory(cat)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-white/16 text-white ring-1 ring-white/25'
+                      : 'bg-white/[0.04] text-[#9CA3AF] hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  {getCategoryLabel(cat, uiLanguage)}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1 rounded-lg bg-white/[0.04] p-0.5">
+            {VISIBILITY_FILTERS.map((vis) => {
+              const active = visibilityFilter === vis;
+              return (
+                <button
+                  key={vis}
+                  type="button"
+                  onClick={() => setVisibilityFilter(vis)}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-white/16 text-white'
+                      : 'text-[#9CA3AF] hover:text-white'
+                  }`}
+                >
+                  {vis === 'public' ? <Globe className="h-3 w-3" /> : null}
+                  {vis === 'private' ? <Lock className="h-3 w-3" /> : null}
+                  <span>{getVisibilityLabel(vis, uiLanguage)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Classic Chai AI Vertical 3:4 Portrait Discovery Feed */}
+      {filtered.length === 0 ? (
+        <div className="mt-12 rounded-2xl border border-dashed border-white/15 bg-[#14161B] px-6 py-12 text-center text-sm text-[#9CA3AF]">
+          {extra.noCharactersMatch}
+        </div>
+      ) : (
+        <div className="mt-7 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {filtered.map((char) => {
+            const conv = conversations[char.id];
+            const msgCount = conv?.messages.length ?? 0;
+            const modeLabel =
+              conv?.replyLanguageMode && conv.replyLanguageMode !== 'auto'
+                ? getLanguageMeta(conv.replyLanguageMode).shortLabel
+                : t.autoDetectShort;
+            const isPrivate = (char.visibility ?? 'public') === 'private';
+            const focusY = typeof char.imageFocus === 'number' ? char.imageFocus : 15;
+
+            return (
+              <article
+                key={char.id}
+                onClick={() => onSelectCharacter(char.id)}
+                className="group relative flex aspect-[3/4] cursor-pointer flex-col justify-end overflow-hidden rounded-2xl border border-white/[0.1] bg-[#14161B] transition-all hover:border-white/30"
+              >
+                {char.avatarUrl ? (
+                  <img
+                    src={char.avatarUrl}
+                    alt={char.name}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                    style={{ objectPosition: `50% ${focusY}%` }}
+                  />
+                ) : (
+                  <div
+                    className="absolute inset-0 flex items-center justify-center"
+                    style={{
+                      background: `linear-gradient(155deg, ${char.accentColor}66 0%, #0C0D10 100%)`,
+                    }}
+                  >
+                    <CharacterAvatar character={char} size="xl" />
+                  </div>
+                )}
+
+                <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-transparent" />
+
+                {/* Top quiet status / edit trigger */}
+                <div className="absolute inset-x-3 top-3 z-20 flex items-center justify-between gap-2">
+                  {isPrivate ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-[10px] font-medium text-amber-200 backdrop-blur-sm">
+                      <Lock className="h-3 w-3" />
+                      <span>{u.visibilityPrivate}</span>
+                    </span>
+                  ) : (
+                    <span />
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onEditCharacter(char);
+                    }}
+                    title={u.editCharacterButton}
+                    aria-label={u.editCharacterButton}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-black/55 text-white/85 opacity-80 backdrop-blur-sm transition-all hover:bg-black/80 hover:text-white group-hover:opacity-100"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* Card Copy */}
+                <div className="relative z-10 flex flex-col p-4">
+                  <div className="text-[11px] font-medium text-white/80">
+                    {getUniverseLabel(char.universe, uiLanguage)}
+                    <span className="mx-1.5" aria-hidden="true">·</span>
+                    {getCategoryLabel(char.category, uiLanguage)}
+                  </div>
+                  <h2 className="mt-0.5 truncate text-lg font-semibold text-white">
+                    {char.name}
+                  </h2>
+                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-white/80">
+                    {char.scenario[uiLanguage]}
+                  </p>
+                  <div className="mt-3 flex items-center justify-between border-t border-white/15 pt-2.5 text-[11px] text-white/75 tabular-nums">
+                    <span>
+                      {modeLabel} · {msgCount} {t.conversationCountLabel}
+                    </span>
+                    <span className="font-semibold text-white">
+                      {t.openConversationButton}
+                    </span>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </main>
+  );
+}

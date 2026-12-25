@@ -1,0 +1,88 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Fraunces", "IBM Plex Sans Arabic", "Noto Sans JP", "Noto Sans KR", "Noto Sans SC", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", "IBM Plex Sans Arabic", "Noto Sans JP", "Noto Sans KR", "Noto Sans SC", system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #0c0d10;
+    color: #f4f4f6;
+    color-scheme: dark;
+    scroll-behavior: smooth;
+  }
+
+  html[lang="ar"] {
+    font-family: "IBM Plex Sans Arabic", "Plus Jakarta Sans", sans-serif;
+  }
+
+  html[lang="ja"] {
+    font-family: "Noto Sans JP", "Plus Jakarta Sans", sans-serif;
+  }
+
+  html[lang="ko"] {
+    font-family: "Noto Sans KR", "Plus Jakarta Sans", sans-serif;
+  }
+
+  html[lang="zh"] {
+    font-family: "Noto Sans SC", "Plus Jakarta Sans", sans-serif;
+  }
+
+  [data-script="ar"] {
+    font-family: "IBM Plex Sans Arabic", "Plus Jakarta Sans", sans-serif;
+  }
+
+  [data-script="ja"] {
+    font-family: "Noto Sans JP", "Plus Jakarta Sans", sans-serif;
+  }
+
+  [data-script="ko"] {
+    font-family: "Noto Sans KR", "Plus Jakarta Sans", sans-serif;
+  }
+
+  [data-script="zh"] {
+    font-family: "Noto Sans SC", "Plus Jakarta Sans", sans-serif;
+  }
+
+  [data-script="en"],
+  [data-script="fr"],
+  [data-script="es"] {
+    font-family: "Plus Jakarta Sans", "IBM Plex Sans Arabic", sans-serif;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

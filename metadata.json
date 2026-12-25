@@ -1,0 +1,6 @@
+{
+  "name": "NOVERA",
+  "description": "A multilingual character conversation studio supporting Arabic (RTL), English, French, Spanish, Korean, Japanese, and Chinese with automatic user language detection, independent UI language selection, and preserved character identity and memory.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

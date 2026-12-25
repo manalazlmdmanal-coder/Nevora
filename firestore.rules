@@ -1,0 +1,237 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Hardened Global Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidLang(val) {
+      return val is string && val in ['ar', 'en', 'fr', 'es', 'ko', 'ja', 'zh'];
+    }
+
+    function isValidReplyMode(val) {
+      return val is string && val in ['auto', 'ar', 'en', 'fr', 'es', 'ko', 'ja', 'zh'];
+    }
+
+    function isValidMood(val) {
+      return val is string && val in ['calm', 'cold', 'annoyed', 'chaotic', 'amused', 'soft', 'intrigued'];
+    }
+
+    // ---- Validation Blueprints (called on BOTH create & update) ----
+    function isValidUser(data, userId) {
+      return data.keys().hasAll([
+               'uid', 'displayName', 'uiLanguage', 'readingScale', 'chatBackdropEnabled', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'uid', 'displayName', 'photoURL', 'uiLanguage', 'readingScale', 'chatBackdropEnabled', 'ageTier', 'createdAt', 'updatedAt'
+             ]) &&
+             data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+             data.displayName is string && data.displayName.size() <= 80 &&
+             (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+             isValidLang(data.uiLanguage) &&
+             data.readingScale is string && data.readingScale in ['sm', 'md', 'lg'] &&
+             data.chatBackdropEnabled is bool &&
+             (!('ageTier' in data) || (data.ageTier is string && data.ageTier in ['standard', 'adult18'])) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+             data.keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+             data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+             data.email is string && data.email.size() <= 200 &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidCharacter(data, charId) {
+      return data.keys().hasAll([
+               'id', 'ownerId', 'name', 'category', 'universe', 'visibility',
+               'scenario', 'personality', 'voicePrompt', 'accentColor', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'ownerId', 'name', 'category', 'universe', 'visibility',
+               'origin', 'role', 'scenario', 'personality', 'greeting',
+               'voicePrompt', 'avatarUrl', 'imageFocus', 'accentColor', 'createdAt', 'updatedAt'
+             ]) &&
+             data.id is string && data.id == charId && isValidId(data.id) &&
+             data.ownerId is string && data.ownerId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.category is string && data.category in ['calm', 'cold', 'fiery', 'chaotic', 'teasing', 'custom'] &&
+             data.universe is string && data.universe in ['anime', 'manhwa', 'celebrity', 'realistic'] &&
+             data.visibility is string && data.visibility in ['public', 'private'] &&
+             (!('origin' in data) || (data.origin is string && data.origin.size() <= 120)) &&
+             (!('role' in data) || (data.role is string && data.role.size() <= 300)) &&
+             data.scenario is string && data.scenario.size() <= 2500 &&
+             data.personality is string && data.personality.size() <= 1500 &&
+             (!('greeting' in data) || (data.greeting is string && data.greeting.size() <= 1500)) &&
+             data.voicePrompt is string && data.voicePrompt.size() <= 4000 &&
+             (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 1000 && !data.avatarUrl.matches('^data:.*'))) &&
+             (!('imageFocus' in data) || (data.imageFocus is number && data.imageFocus >= 0 && data.imageFocus <= 100)) &&
+             data.accentColor is string && data.accentColor.size() <= 20 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data, userId, charId) {
+      return data.keys().hasAll([
+               'ownerId', 'characterId', 'replyLanguageMode', 'narrativeStyle',
+               'lastDetectedLanguage', 'currentMood', 'memoryNotes', 'userPersona', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'ownerId', 'characterId', 'replyLanguageMode', 'narrativeStyle',
+               'lastDetectedLanguage', 'currentMood', 'memoryNotes', 'userPersona',
+               'lastSummarizedCount', 'updatedAt'
+             ]) &&
+             data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+             data.characterId is string && data.characterId == charId && isValidId(data.characterId) &&
+             isValidReplyMode(data.replyLanguageMode) &&
+             data.narrativeStyle is string && data.narrativeStyle in ['story', 'balanced', 'casual'] &&
+             isValidLang(data.lastDetectedLanguage) &&
+             isValidMood(data.currentMood) &&
+             data.memoryNotes is string && data.memoryNotes.size() <= 5000 &&
+             data.userPersona is string && data.userPersona.size() <= 1000 &&
+             (!('lastSummarizedCount' in data) || (data.lastSummarizedCount is number && data.lastSummarizedCount >= 0)) &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data, userId, charId, msgId) {
+      return data.keys().hasAll([
+               'id', 'ownerId', 'characterId', 'role', 'content', 'language', 'dir', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'id', 'ownerId', 'characterId', 'role', 'content', 'language', 'dir', 'mood', 'createdAt'
+             ]) &&
+             data.id is string && data.id == msgId && isValidId(data.id) &&
+             data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+             data.characterId is string && data.characterId == charId && isValidId(data.characterId) &&
+             data.role is string && data.role in ['user', 'assistant'] &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 6000 &&
+             isValidLang(data.language) &&
+             data.dir is string && data.dir in ['rtl', 'ltr'] &&
+             (!('mood' in data) || isValidMood(data.mood)) &&
+             data.createdAt is timestamp;
+    }
+
+    // ---- Users (Non-PII Preferences, strictly owner-only) ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) && isVerifiedUser() && isOwner(userId)
+                    && isValidUser(incoming(), userId)
+                    && incoming().createdAt == request.time
+                    && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isVerifiedUser() && isOwner(userId)
+                    && isValidUser(incoming(), userId)
+                    && incoming().uid == existing().uid
+                    && incoming().createdAt == existing().createdAt
+                    && incoming().updatedAt == request.time
+                    && (
+                      incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']) ||
+                      incoming().diff(existing()).affectedKeys().hasOnly(['uiLanguage', 'readingScale', 'chatBackdropEnabled', 'ageTier', 'updatedAt'])
+                    );
+      allow delete: if false;
+
+      // Isolated PII subcollection (Google email)
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId) && isValidId(docId) && isVerifiedUser() && isOwner(userId)
+                      && isValidPrivateAccount(incoming(), userId)
+                      && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId) && isVerifiedUser() && isOwner(userId)
+                      && isValidPrivateAccount(incoming(), userId)
+                      && incoming().uid == existing().uid
+                      && incoming().updatedAt == request.time
+                      && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Owner-only conversations & long-term memory (bound by {userId} path wildcard)
+      match /conversations/{characterId} {
+        allow get: if isValidId(userId) && isValidId(characterId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(characterId) && isVerifiedUser() && isOwner(userId)
+                      && isValidConversation(incoming(), userId, characterId)
+                      && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(characterId) && isVerifiedUser() && isOwner(userId)
+                      && isValidConversation(incoming(), userId, characterId)
+                      && incoming().ownerId == existing().ownerId
+                      && incoming().characterId == existing().characterId
+                      && incoming().updatedAt == request.time
+                      && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'replyLanguageMode', 'narrativeStyle', 'lastDetectedLanguage',
+                           'currentMood', 'memoryNotes', 'userPersona', 'lastSummarizedCount', 'updatedAt'
+                         ]);
+        allow delete: if isValidId(userId) && isValidId(characterId) && isVerifiedUser() && isOwner(userId);
+
+        // Scalable message subcollection (bound by {userId} path wildcard)
+        match /messages/{messageId} {
+          allow get: if isValidId(userId) && isValidId(characterId) && isValidId(messageId) && isOwner(userId);
+          allow list: if isOwner(userId);
+          allow create: if isValidId(userId) && isValidId(characterId) && isValidId(messageId)
+                        && isVerifiedUser() && isOwner(userId)
+                        && isValidMessage(incoming(), userId, characterId, messageId)
+                        && incoming().createdAt == request.time
+                        && exists(/databases/$(database)/documents/users/$(userId)/conversations/$(characterId));
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(characterId) && isValidId(messageId)
+                        && isVerifiedUser() && isOwner(userId);
+        }
+      }
+    }
+
+    // ---- Characters (Public discovery OR Private owner-only) ----
+    match /characters/{characterId} {
+      allow get: if isValidId(characterId) && (
+                   existing().visibility == 'public' ||
+                   (isSignedIn() && existing().ownerId == request.auth.uid)
+                 );
+      allow list: if existing().visibility == 'public' ||
+                  (isSignedIn() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(characterId) && isVerifiedUser()
+                    && isValidCharacter(incoming(), characterId)
+                    && incoming().createdAt == request.time
+                    && incoming().updatedAt == request.time;
+      allow update: if isValidId(characterId) && isVerifiedUser()
+                    && existing().ownerId == request.auth.uid
+                    && isValidCharacter(incoming(), characterId)
+                    && incoming().id == existing().id
+                    && incoming().ownerId == existing().ownerId
+                    && incoming().createdAt == existing().createdAt
+                    && incoming().updatedAt == request.time
+                    && incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'category', 'universe', 'visibility',
+                         'origin', 'role', 'scenario', 'personality', 'greeting',
+                         'voicePrompt', 'avatarUrl', 'imageFocus', 'accentColor', 'updatedAt'
+                       ]);
+      allow delete: if isValidId(characterId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+  }
+}
