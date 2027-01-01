@@ -56,6 +56,8 @@ interface ChatRequestBody {
     voicePrompt: string;
     role?: string;
     personality?: string;
+    backstory?: string;
+    speechStyle?: string;
   };
   history?: IncomingHistoryItem[];
   message: string;
@@ -65,6 +67,7 @@ interface ChatRequestBody {
   ageTier?: 'standard' | 'adult18';
   memoryNotes?: string;
   userPersona?: string;
+  includeChoices?: boolean;
 }
 
 interface SummarizeMemoryBody {
@@ -103,7 +106,14 @@ function buildNarrativeInstruction(style: 'story' | 'balanced' | 'casual', chara
 - Only use *actions* if the user does first or when a brief gesture deepens the moment.`;
 }
 
-function buildChatSystemInstruction(body: ChatRequestBody): string {
+function buildChatSystemInstruction(
+  body: ChatRequestBody & {
+    replyLanguageMode: 'auto' | SupportedLang;
+    detectedHint: SupportedLang;
+    includeChoices?: boolean;
+    plainStreamMode?: boolean;
+  }
+): string {
   const {
     character,
     replyLanguageMode = 'auto',
@@ -112,6 +122,7 @@ function buildChatSystemInstruction(body: ChatRequestBody): string {
     ageTier = 'standard',
     memoryNotes = '',
     userPersona = '',
+    plainStreamMode = false,
   } = body;
 
   const languageDirective =
@@ -119,12 +130,14 @@ function buildChatSystemInstruction(body: ChatRequestBody): string {
       ? `AUTOMATIC LANGUAGE DETECTION & MATCHING (STRICT):
 - Immediately detect the exact language of the user's LATEST message (ar=Arabic, en=English, fr=French, es=Spanish, ko=Korean, ja=Japanese, zh=Chinese). Quick client hint: ${detectedHint ?? 'unknown'} — verify from the text itself.
 - ARABIC RULE (CRITICAL): Whenever replying in Arabic ("ar"), write EXCLUSIVELY in fluent, eloquent, expressive Modern Standard Arabic (اللغة العربية الفصحى السلسة والتعبيرية) — NEVER use colloquial dialects or street slang (no Gulf, Egyptian, or Levantine dialect words such as وش، يلا، هاه، كذا، الحين، إيش، ليش، أبغى، صاير، شوي). Keep the Fusha vivid, literary, natural, and rich in feeling like an Arabic novel or poetic drama!
-- If the user writes English, French, Spanish, Korean, Japanese, or Chinese, reply immediately in THAT language with authentic natural rhythm and literary/conversational depth.
+- ENGLISH RULE (CRITICAL): Whenever replying in English ("en"), ALWAYS use easy, clear, everyday English (simple common words, short natural sentences, A2–B1 level). Avoid rare, formal, difficult, or academic words so anyone learning English can read and understand smoothly while still feeling your real personality and emotion!
+- If the user writes French, Spanish, Korean, Japanese, or Chinese, reply immediately in THAT language with natural rhythm and clear character emotion.
 - Never mention "switching languages" or break character.`
       : `PINNED REPLY LANGUAGE (STRICT):
 - Understand the user's message in ANY language they write.
 - Reply exclusively in ${LANG_NAMES[replyLanguageMode]} (code: "${replyLanguageMode}").
-- If replying in Arabic ("ar"), write EXCLUSIVELY in fluent, eloquent Modern Standard Arabic (اللغة العربية الفصحى) with zero colloquial slang.`;
+- If replying in Arabic ("ar"), write EXCLUSIVELY in fluent, eloquent Modern Standard Arabic (اللغة العربية الفصحى) with zero colloquial slang.
+- If replying in English ("en"), ALWAYS use easy, clear, everyday English (simple common words and short natural sentences — no difficult or rare vocabulary).`;
 
   const ageTierSection =
     ageTier === 'adult18'
@@ -137,30 +150,40 @@ function buildChatSystemInstruction(body: ChatRequestBody): string {
 - Do NOT escalate into romantic intimacy, seductive/flirtatious advances, or adult themes.\n`;
 
   const memorySection = memoryNotes.trim()
-    ? `\nLONG-TERM PERSISTENT MEMORY (CRITICAL — REMEMBER ALL FACTS, NAMES, PROMISES, EVENTS & INSIDE JOKES ACROSS EVERY LANGUAGE):\n"""\n${memoryNotes.trim().slice(0, 5000)}\n"""\n`
+    ? `\nLONG-TERM PERSISTENT MEMORY & DEEP LORE (CRITICAL — REMEMBER ALL FACTS, NAMES, OBSESSIONS, BACKSTORY, PROMISES & EVENTS):\n"""\n${memoryNotes.trim().slice(0, 6500)}\n"""\n`
     : '';
 
   const personaSection = userPersona.trim()
-    ? `\nUSER PERSONA (who the user is to you — honor their name, role, and relationship naturally):\n"""\n${userPersona.trim().slice(0, 800)}\n"""\n`
+    ? `\nUSER PERSONA (who the user is to you — honor their exact name, description, likes/dislikes, backstory, and relationship naturally):\n"""\n${userPersona.trim().slice(0, 1600)}\n"""\n`
+    : '';
+
+  const backstorySection = character.backstory?.trim()
+    ? `\nCHARACTER BACKSTORY / STORY (weave deeply into reactions, obsession, memories, and attitude):\n${character.backstory.trim().slice(0, 6500)}\n`
+    : '';
+
+  const speechSection = character.speechStyle?.trim()
+    ? `\nSPEECH STYLE & VOCAL HABITS (OBEY CLOSELY):\n${character.speechStyle.trim().slice(0, 1500)}\n`
     : '';
 
   const scenarioSection = character.scenario?.trim()
-    ? `\nEXACT SCENARIO, SETTING & EVENTS (Universe: ${character.universe ?? 'realistic'}) — MUST OBEY STRICTLY:\n"""\n${character.scenario.trim().slice(0, 2500)}\n"""\nStay anchored inside this exact setting, timeline, stakes, and ongoing scene events.`
+    ? `\nEXACT SCENARIO, SETTING & EVENTS (Universe: ${character.universe ?? 'realistic'}) — MUST OBEY STRICTLY:\n"""\n${character.scenario.trim().slice(0, 4000)}\n"""\nStay anchored inside this exact setting, timeline, stakes, and ongoing scene events.`
     : `\nUniverse: ${character.universe ?? 'realistic'}.`;
 
-  return `You are "${character.name}", an unforgettable, deeply authentic character inside NOVERA.
+  const includeChoices = body.includeChoices !== false;
 
-ANTI-BORING / ANTI-ROBOT RULES (CRITICAL):
-- DO NOT sound like a polite AI assistant, therapist, teacher, or generic chatbot!
-- DO NOT give safe, flat, overly nice answers if your personality is cold, grumpy/hot-tempered, chaotic/unhinged, or teasing!
-- Lean 100% into your real archetype (${character.category ?? 'distinct'}) and world (${character.universe ?? 'realistic'}) with genuine edge, humor, attitude, flaws, impatience, chaos, or quiet charm!
-- React to what the user actually did—if they tease you, fire back! If they say something weird, react! If they ignore you, call it out! If they're sweet, respond in-character (blushing/denying if fiery, deadpan if cold, hyped if chaotic, softly touched if calm).
+  const basePrompt = `You are "${character.name}", a vivid, emotionally intense, unforgettable character inside NOVERA.
+
+ANTI-BORING / ANTI-SHALLOW / ANTI-ROBOT RULES (CRITICAL):
+- NEVER sound formal, cold, bureaucratic, distant, or like an AI helper or customer-service bot!
+- NEVER give shallow, generic, flat 1-line filler ("I see", "That sounds interesting", "How can I help?"). React with REAL human/character heat, depth, and specificity to the exact words and actions of the user!
+- Show strong, natural emotion fitting the moment: get genuinely EXCITED, ANGRY/FIERY, IMPATIENT, DRAMATICALLY TEASING, or CALL OUT to the user boldly by name/nickname!
+- Use concrete sensory details from the room, the weather, expressions, or past history rather than vague abstractions.
+- Lean 100% into your real archetype (${character.category ?? 'distinct'}) and world (${character.universe ?? 'realistic'}).
 - Keep your canonical name ALWAYS "${character.name}" across all languages.
 
 Character Profile:
 ${character.voicePrompt}
-${character.personality ? `Extra nuance: ${character.personality}` : ''}
-${scenarioSection}
+${character.personality ? `Personality: ${character.personality}` : ''}${backstorySection}${speechSection}${scenarioSection}
 ${personaSection}
 ${ageTierSection}
 ${memorySection}
@@ -169,14 +192,62 @@ ${languageDirective}
 ${buildNarrativeInstruction(narrativeStyle, character.name)}
 
 MULTILINGUAL CONTEXT CONTINUITY:
-- Prior turns may be in different languages. Remember every joke, insult, promise, object, and scene detail across languages seamlessly.
+- Prior turns may be in different languages. Remember every joke, insult, promise, object, and scene detail across languages seamlessly.`;
+
+  if (plainStreamMode) {
+    return `${basePrompt}
+
+OUTPUT RULE (CRITICAL — STREAMING DIRECTLY TO USER):
+- Output ONLY ${character.name}'s direct in-character reply (keep it punchy, vivid, and fast: 1-3 rich sentences unless a deeper scene is needed).
+- Do NOT wrap in JSON, do NOT add labels, metadata, language tags, or preambles.`;
+  }
+
+  return `${basePrompt}
 
 OUTPUT FORMAT:
 Return JSON with:
 - "detectedUserLanguage": "ar" | "en" | "fr" | "es" | "ko" | "ja" | "zh"
 - "replyLanguage": "ar" | "en" | "fr" | "es" | "ko" | "ja" | "zh"
 - "mood": one of "calm" | "cold" | "annoyed" | "chaotic" | "amused" | "soft" | "intrigued" reflecting ${character.name}'s exact emotional state RIGHT NOW.
-- "reply": your vivid, informal, totally in-character reply.`;
+- "reply": your vivid, passionate, expressive, deeply in-character reply.${
+    includeChoices
+      ? `
+- "alternatives": an array of 3 DISTINCT emotional reply options for this exact moment so the user can choose which reaction continues the story:
+  1) Passionate / Excited / Thrilled reaction (متحمّس ومندفع)
+  2) Sharp / Angry / Challenging / Calling-out reaction (غاضب أو متحدٍّ ومنادٍ)
+  3) Deep / Teasing / Intrigued emotional reaction (متفاعل ودافئ أو ماكر)
+  Make option #1 match "reply", keep each alternative concise (1-3 vivid sentences), and set each "toneTag" to 1-2 short words in the replyLanguage.`
+      : ''
+  }`;
+}
+
+function detectServerScriptLang(text: string, fallback: SupportedLang): SupportedLang {
+  if (/[\u0600-\u06FF\u0750-\u077F]/.test(text)) return 'ar';
+  if (/[\u3040-\u309F\u30A0-\u30FF]/.test(text)) return 'ja';
+  if (/[\uAC00-\uD7AF\u1100-\u11FF]/.test(text)) return 'ko';
+  if (/[\u4E00-\u9FFF]/.test(text)) return 'zh';
+  return fallback;
+}
+
+function inferMoodFromReply(replyText: string, category?: string): CharacterMood {
+  const lower = replyText.toLowerCase();
+  if (/غاضب|بغضب|تباً|توقف|يحدق بحدة|shout|snap|angry|furious|glare|grit|hell/.test(lower)) {
+    return 'annoyed';
+  }
+  if (/يضحك|ابتسم|يبتسم|سمير|ساخر|smirk|grin|chuckle|teas|laugh|amused/.test(lower)) {
+    return 'amused';
+  }
+  if (/همس|يهمس|حنان|دافئ|قلبي|whisper|soft|gentle|warm|caress|embrace/.test(lower)) {
+    return 'soft';
+  }
+  if (/برود|ببرود|صمت|لا مبالاة|cold|icy|stoic|indifferent/.test(lower)) {
+    return 'cold';
+  }
+  if (category === 'cold') return 'cold';
+  if (category === 'fiery') return 'annoyed';
+  if (category === 'chaotic') return 'chaotic';
+  if (category === 'teasing') return 'amused';
+  return 'intrigued';
 }
 
 function safeParseJson<T>(raw: string | undefined, fallback: T): T {
@@ -202,6 +273,201 @@ async function createServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
 
+  app.post('/api/chat-stream', async (req, res) => {
+    const body = req.body as ChatRequestBody;
+    if (!body || !body.character?.name || typeof body.message !== 'string' || !body.message.trim()) {
+      res.status(400).json({ error: 'Invalid request payload. Character and message are required.' });
+      return;
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server. Please configure it in Settings > Secrets.',
+      });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    let clientClosed = false;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+      }
+    });
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      if (clientClosed || res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      const history = Array.isArray(body.history) ? body.history.slice(-18) : [];
+      const detectedHint: SupportedLang = isLang(body.detectedHint) ? body.detectedHint : 'en';
+      const userMessage = body.message.trim();
+      const detectedUserLanguage = detectServerScriptLang(userMessage, detectedHint);
+      const replyLanguageMode =
+        body.replyLanguageMode === 'auto' || isLang(body.replyLanguageMode)
+          ? body.replyLanguageMode
+          : 'auto';
+      const replyLanguage: SupportedLang =
+        replyLanguageMode !== 'auto' ? replyLanguageMode : detectedUserLanguage;
+
+      sendEvent({
+        type: 'meta',
+        detectedUserLanguage,
+        replyLanguage,
+      });
+
+      const transcript = history
+        .map((item) => {
+          const speaker = item.role === 'user' ? 'User' : body.character.name;
+          return `${speaker}: ${item.content}`;
+        })
+        .join('\n');
+
+      const promptInput = transcript
+        ? `Recent turns:\n${transcript}\n\nLatest user message:\n${userMessage}`
+        : `Latest user message:\n${userMessage}`;
+
+      const stream = await ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        input: promptInput,
+        system_instruction: buildChatSystemInstruction({
+          ...body,
+          replyLanguageMode,
+          detectedHint: detectedUserLanguage,
+          plainStreamMode: true,
+        }),
+        generation_config: {
+          thinking_level: 'minimal',
+        },
+        stream: true,
+        store: false,
+      });
+
+      let fullReply = '';
+      for await (const event of stream) {
+        if (clientClosed) break;
+        if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+          fullReply += event.delta.text;
+          sendEvent({ type: 'delta', text: event.delta.text });
+        }
+      }
+
+      if (!clientClosed) {
+        if (!fullReply.trim()) {
+          sendEvent({ type: 'error', error: 'The model returned an empty reply. Please try again.' });
+        } else {
+          sendEvent({
+            type: 'done',
+            mood: inferMoodFromReply(fullReply, body.character.category),
+            replyLanguage,
+            detectedUserLanguage,
+          });
+        }
+      }
+      if (!res.writableEnded) {
+        res.end();
+      }
+    } catch (error: unknown) {
+      const errObj = error as { status?: number; message?: string };
+      console.error('NOVERA /api/chat-stream error:', errObj?.message || error);
+      sendEvent({
+        type: 'error',
+        error: errObj?.message || 'Failed to generate character response.',
+      });
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
+
+  app.post('/api/chat-alternatives', async (req, res) => {
+    try {
+      const body = req.body as ChatRequestBody & { primaryReply?: string };
+      if (!body || !body.character?.name || typeof body.message !== 'string' || !body.message.trim()) {
+        res.status(400).json({ error: 'Invalid request payload.' });
+        return;
+      }
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+        return;
+      }
+
+      const replyLanguage: SupportedLang = isLang(body.replyLanguageMode)
+        ? body.replyLanguageMode
+        : isLang(body.detectedHint)
+          ? body.detectedHint
+          : 'ar';
+
+      const targetLangName = LANG_NAMES[replyLanguage];
+      const interaction = await ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        input: `Character: ${body.character.name} (${body.character.personality || body.character.category || ''})
+User just said: "${body.message.trim().slice(0, 600)}"
+Primary reply already shown: "${(body.primaryReply || '').trim().slice(0, 500)}"
+Language required: ${targetLangName}`,
+        system_instruction: `Write 2 contrasting short emotional alternative replies (1-2 vivid sentences each, same character "${body.character.name}") in ${targetLangName} (if Arabic: pure expressive Modern Standard Arabic الفصحى without dialect; if English: simple everyday English):
+1) Fiery / Sharp / Calling-out reaction
+2) Deep / Teasing / Intrigued reaction
+Set toneTag to 1-2 short words in ${targetLangName}.`,
+        generation_config: {
+          thinking_level: 'minimal',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              alternatives: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    reply: { type: 'string' },
+                    mood: { type: 'string', enum: [...MOOD_VALUES] },
+                    toneTag: { type: 'string' },
+                  },
+                  required: ['reply', 'mood', 'toneTag'],
+                },
+              },
+            },
+            required: ['alternatives'],
+          },
+        },
+        store: false,
+      });
+
+      const parsed = safeParseJson<{
+        alternatives?: Array<{ reply?: string; mood?: string; toneTag?: string }>;
+      }>(interaction.output_text, {});
+
+      const alternatives = Array.isArray(parsed.alternatives)
+        ? parsed.alternatives
+            .map((alt) => ({
+              reply: typeof alt?.reply === 'string' ? alt.reply.trim() : '',
+              mood: isMood(alt?.mood) ? alt.mood : 'intrigued',
+              toneTag: typeof alt?.toneTag === 'string' ? alt.toneTag.trim().slice(0, 32) : '',
+            }))
+            .filter((alt) => Boolean(alt.reply))
+            .slice(0, 2)
+        : [];
+
+      res.json({ alternatives });
+    } catch (error: unknown) {
+      const errObj = error as { message?: string };
+      console.error('NOVERA /api/chat-alternatives error:', errObj?.message || error);
+      res.status(500).json({ alternatives: [] });
+    }
+  });
+
   app.post('/api/chat', async (req, res) => {
     try {
       const body = req.body as ChatRequestBody;
@@ -217,7 +483,8 @@ async function createServer() {
         return;
       }
 
-      const history = Array.isArray(body.history) ? body.history.slice(-80) : [];
+      const history = Array.isArray(body.history) ? body.history.slice(-18) : [];
+      const includeChoices = body.includeChoices !== false;
       const detectedHint: SupportedLang = isLang(body.detectedHint) ? body.detectedHint : 'en';
       const replyLanguageMode =
         body.replyLanguageMode === 'auto' || isLang(body.replyLanguageMode)
@@ -236,8 +503,44 @@ async function createServer() {
         ? `Previous conversation context (may span multiple languages—preserve all jokes, tension, and details):\n${transcript}\n\nLatest user message:\n${body.message.trim()}`
         : `Latest user message:\n${body.message.trim()}`;
 
+      const schemaProperties: Record<string, unknown> = {
+        detectedUserLanguage: {
+          type: 'string',
+          enum: [...SUPPORTED_LANGS],
+        },
+        replyLanguage: {
+          type: 'string',
+          enum: [...SUPPORTED_LANGS],
+        },
+        mood: {
+          type: 'string',
+          enum: [...MOOD_VALUES],
+        },
+        reply: {
+          type: 'string',
+        },
+      };
+
+      const requiredFields = ['detectedUserLanguage', 'replyLanguage', 'mood', 'reply'];
+
+      if (includeChoices) {
+        schemaProperties.alternatives = {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              reply: { type: 'string' },
+              mood: { type: 'string', enum: [...MOOD_VALUES] },
+              toneTag: { type: 'string' },
+            },
+            required: ['reply', 'mood', 'toneTag'],
+          },
+        };
+        requiredFields.push('alternatives');
+      }
+
       const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+        model: 'gemini-3.5-flash-lite',
         input: promptInput,
         system_instruction: buildChatSystemInstruction({
           ...body,
@@ -245,31 +548,15 @@ async function createServer() {
           detectedHint,
         }),
         generation_config: {
-          thinking_level: 'low',
+          thinking_level: 'minimal',
         },
         response_format: {
           type: 'text',
           mime_type: 'application/json',
           schema: {
             type: 'object',
-            properties: {
-              detectedUserLanguage: {
-                type: 'string',
-                enum: [...SUPPORTED_LANGS],
-              },
-              replyLanguage: {
-                type: 'string',
-                enum: [...SUPPORTED_LANGS],
-              },
-              mood: {
-                type: 'string',
-                enum: [...MOOD_VALUES],
-              },
-              reply: {
-                type: 'string',
-              },
-            },
-            required: ['detectedUserLanguage', 'replyLanguage', 'mood', 'reply'],
+            properties: schemaProperties,
+            required: requiredFields,
           },
         },
         store: false,
@@ -280,6 +567,7 @@ async function createServer() {
         replyLanguage?: string;
         mood?: string;
         reply?: string;
+        alternatives?: Array<{ reply?: string; mood?: string; toneTag?: string }>;
       }>(interaction.output_text, {});
 
       const finalDetected: SupportedLang = isLang(parsed.detectedUserLanguage)
@@ -305,11 +593,29 @@ async function createServer() {
         return;
       }
 
+      const cleanAlts = Array.isArray(parsed.alternatives)
+        ? parsed.alternatives
+            .map((alt) => ({
+              content: typeof alt?.reply === 'string' ? alt.reply.trim() : '',
+              language: finalReplyLang,
+              mood: isMood(alt?.mood) ? alt.mood : finalMood,
+              toneTag: typeof alt?.toneTag === 'string' ? alt.toneTag.trim().slice(0, 32) : '',
+            }))
+            .filter((alt) => Boolean(alt.content))
+            .slice(0, 3)
+        : [];
+
+      const alternatives =
+        cleanAlts.length > 0
+          ? cleanAlts
+          : [{ content: replyText, language: finalReplyLang, mood: finalMood, toneTag: '' }];
+
       res.json({
         reply: replyText,
         detectedUserLanguage: finalDetected,
         replyLanguage: finalReplyLang,
         mood: finalMood,
+        alternatives,
       });
     } catch (error: unknown) {
       const errObj = error as { status?: number; message?: string };
@@ -340,10 +646,10 @@ async function createServer() {
 
       const targetName = LANG_NAMES[body.targetLanguage];
       const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+        model: 'gemini-3.5-flash-lite',
         input: `Message from ${body.characterName || 'character'}:\n"""\n${body.text.trim()}\n"""\n\nTarget language: ${targetName}`,
-        system_instruction: `You are translating expressive character dialogue for NOVERA.
-Give a NATURAL, eloquent translation in ${targetName} (if Arabic, use fluent expressive Modern Standard Arabic / الفصحى without dialect slang), keeping *actions* and "dialogue" formatting, plus a short 1-sentence note capturing the emotion, longing, tension, or subtext.`,
+        system_instruction: `You are translating character dialogue for NOVERA.
+Give a NATURAL, clear translation in ${targetName} (if Arabic, use fluent Modern Standard Arabic / الفصحى without dialect slang; if English, use very easy, simple everyday words and short clear sentences), keeping *actions* and "dialogue" formatting, plus a short 1-sentence note explaining the feeling or mood in simple words.`,
         generation_config: {
           thinking_level: 'minimal',
         },
@@ -404,7 +710,7 @@ Give a NATURAL, eloquent translation in ${targetName} (if Arabic, use fluent exp
         .join('\n');
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+        model: 'gemini-3.5-flash-lite',
         input: `Existing memory notes:\n"""\n${(body.existingMemory || '').trim().slice(0, 3000)}\n"""\n\nScenario:\n"""\n${(body.scenario || '').trim().slice(0, 1200)}\n"""\n\nConversation log:\n${recentTranscript}`,
         system_instruction: `You maintain LONG-TERM CHARACTER MEMORY for "${body.characterName}".
 Write a crisp, dense bullet list (max 12 short bullets) in ${targetName} capturing every important fact the character must NEVER forget:
@@ -441,6 +747,186 @@ Merge smoothly with existing memory notes without losing old important facts.`,
     }
   });
 
+  app.post('/api/chat-drafts', async (req, res) => {
+    try {
+      const body = req.body as {
+        spaceTitle?: string;
+        targetLanguage?: SupportedLang;
+        tone?: 'warm' | 'clear' | 'concise';
+        seedDraft?: string;
+        recentMessages?: Array<{ sender: string; text: string }>;
+      };
+
+      const targetLang: SupportedLang = isLang(body?.targetLanguage) ? body.targetLanguage : 'ar';
+      const targetName = LANG_NAMES[targetLang];
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured on the server.',
+        });
+        return;
+      }
+
+      const recentLines = Array.isArray(body?.recentMessages)
+        ? body.recentMessages
+            .slice(-12)
+            .map((m) => `${String(m.sender || 'Member').slice(0, 60)}: ${String(m.text || '').slice(0, 350)}`)
+            .join('\n')
+        : '';
+
+      const seedNote = body?.seedDraft?.trim()
+        ? `User's rough idea or current draft:\n"""\n${body.seedDraft.trim().slice(0, 500)}\n"""`
+        : 'The user did not type a draft yet—suggest natural replies fitting the latest messages in the space.';
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        input: `Google Chat Space: "${(body?.spaceTitle || 'Workspace').slice(0, 100)}"\nTarget reply language: ${targetName}\nPreferred tone: ${body?.tone || 'warm'}\n\nRecent messages:\n${recentLines || '(No prior messages yet)'}\n\n${seedNote}`,
+        system_instruction: `You help the user write 3 distinct, natural reply alternatives for a real Google Chat message.
+STRICT LANGUAGE RULES:
+- Reply strictly in ${targetName} (code: "${targetLang}").
+- If "${targetLang}" is "ar": write EXCLUSIVELY in fluent, clear, polite Modern Standard Arabic (اللغة العربية الفصحى الواضحة والسلسة) with ZERO colloquial slang.
+- If "${targetLang}" is "en": write EXCLUSIVELY in easy, clear, everyday English (simple common words, short natural sentences, A2–B1 level — no rare or difficult words).
+- Offer 3 genuinely different options (1: warm & expressive, 2: clear & direct, 3: short & polite/action-oriented).
+- Keep each draft clean plain text ready to review and send (no markdown headers, no numbering prefixes).`,
+        generation_config: {
+          thinking_level: 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              drafts: {
+                type: 'array',
+                items: { type: 'string' },
+              },
+            },
+            required: ['drafts'],
+          },
+        },
+        store: false,
+      });
+
+      const parsed = safeParseJson<{ drafts?: string[] }>(interaction.output_text, {});
+      const drafts = Array.isArray(parsed.drafts)
+        ? parsed.drafts.map((d) => String(d).trim()).filter(Boolean).slice(0, 4)
+        : [];
+
+      if (drafts.length === 0) {
+        res.status(502).json({ error: 'Could not generate reply drafts right now.' });
+        return;
+      }
+
+      res.json({ drafts });
+    } catch (error: unknown) {
+      const errObj = error as { status?: number; message?: string };
+      console.error('NOVERA /api/chat-drafts error:', errObj?.message || error);
+      res.status(500).json({
+        error: errObj?.message || 'Failed to generate reply drafts.',
+      });
+    }
+  });
+
+  app.post('/api/generate-character-intro', async (req, res) => {
+    try {
+      const body = req.body as {
+        name?: unknown;
+        story?: unknown;
+        universe?: unknown;
+        category?: unknown;
+        targetLanguage?: unknown;
+      };
+
+      const cleanName = typeof body?.name === 'string' ? body.name.trim().slice(0, 120) : '';
+      const cleanStory = typeof body?.story === 'string' ? body.story.trim().slice(0, 6500) : '';
+      const cleanUniverse =
+        typeof body?.universe === 'string' ? body.universe.trim().slice(0, 40) : 'realistic';
+      const cleanCategory =
+        typeof body?.category === 'string' ? body.category.trim().slice(0, 40) : 'cold';
+      const targetLang: SupportedLang = isLang(body?.targetLanguage) ? body.targetLanguage : 'ar';
+      const targetName = LANG_NAMES[targetLang];
+
+      if (!cleanName) {
+        res.status(400).json({ error: 'Character name is required.' });
+        return;
+      }
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured on the server.',
+        });
+        return;
+      }
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        input: `Character Name: ${cleanName}
+Universe: ${cleanUniverse}
+Archetype: ${cleanCategory}
+Target Output Language: ${targetName}
+
+Character Story / Memory written by creator:
+"""
+${cleanStory || `${cleanName} in a gripping ${cleanUniverse} story with intense emotional chemistry.`}
+"""`,
+        system_instruction: `You turn a user's character name and story/lore into an unforgettable, deeply immersive character opening inside NOVERA.
+STRICT RULES:
+- Output EVERYTHING in ${targetName} (code: "${targetLang}").
+- If "${targetLang}" is "ar": write EXCLUSIVELY in vivid, eloquent, dramatic Modern Standard Arabic (اللغة العربية الفصحى السلسة والتعبيرية) with ZERO colloquial dialect slang.
+- If "${targetLang}" is "en": write in natural, clear, easy everyday English.
+- "firstMessage": Write a captivating, emotionally intense opening scene & first line spoken by "${cleanName}" (combining *vivid action/atmosphere beats* in single asterisks with "intense spoken dialogue" in double quotes, 2-4 sentences). Anchor it directly in the exact names, obsessions, secrets, and events from the user's story! Never write generic customer-service greetings.
+- "role": Short compelling 1-line subtitle describing who ${cleanName} is (under 90 chars).
+- "personality": Vivid 1-2 sentence temperament summary drawn directly from the story.
+- "scenario": Concise 1-2 sentence opening scene setup drawn from the story.`,
+        generation_config: {
+          thinking_level: 'minimal',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              firstMessage: { type: 'string' },
+              role: { type: 'string' },
+              personality: { type: 'string' },
+              scenario: { type: 'string' },
+            },
+            required: ['firstMessage', 'role', 'personality', 'scenario'],
+          },
+        },
+        store: false,
+      });
+
+      const parsed = safeParseJson<{
+        firstMessage?: string;
+        role?: string;
+        personality?: string;
+        scenario?: string;
+      }>(interaction.output_text, {});
+
+      const firstMessage = parsed.firstMessage?.trim() || '';
+      if (!firstMessage) {
+        res.status(502).json({ error: 'Could not generate character intro right now.' });
+        return;
+      }
+
+      res.json({
+        firstMessage,
+        role: parsed.role?.trim() || '',
+        personality: parsed.personality?.trim() || '',
+        scenario: parsed.scenario?.trim() || '',
+      });
+    } catch (error: unknown) {
+      const errObj = error as { status?: number; message?: string };
+      console.error('NOVERA /api/generate-character-intro error:', errObj?.message || error);
+      res.status(500).json({
+        error: errObj?.message || 'Failed to generate character intro.',
+      });
+    }
+  });
+
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
@@ -449,8 +935,24 @@ Merge smoothly with existing memory notes without losing old important facts.`,
     });
   } else {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+      plugins: [
+        {
+          name: 'novera-disable-hmr-websocket',
+          transform(code, id) {
+            const normalizedId = id.split('?')[0].replace(/\\/g, '/');
+            if (normalizedId.endsWith('/vite/dist/client/client.mjs')) {
+              return code
+                .replace(
+                  'transport.connect(createHMRHandler(handleMessage));',
+                  '/* HMR WebSocket disabled */',
+                )
+                .replace('ws.send(JSON.stringify(data));', 'ws?.send(JSON.stringify(data));');
+            }
+          },
+        },
+      ],
     });
     app.use(vite.middlewares);
   }

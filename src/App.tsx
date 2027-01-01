@@ -1,18 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   BookmarkPlus,
   Check,
   ChevronLeft,
   ChevronRight,
+  ChevronsDown,
   Copy,
   Languages,
   Lock,
   Menu,
+  MessagesSquare,
   PanelRightOpen,
   Plus,
   RefreshCw,
   Search,
   Send,
+  Sparkles,
+  User,
   X,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -27,8 +33,10 @@ import type {
   MessageNuance,
   NarrativeStyle,
   ReadingScale,
+  ReplyChoiceOption,
   ReplyLanguageMode,
   SupportedLanguage,
+  UserPersonaProfile,
 } from './types/novera';
 import { createInitialConversations, DEFAULT_CHARACTERS } from './data/characters';
 import {
@@ -46,12 +54,15 @@ import {
   getCategoryLabel,
   getMoodLabel,
   getUniverseLabel,
+  LAUNCH_LABELS,
+  PERSONA_LABELS,
   SCENARIO_UI_LABELS,
   STUDIO_UPGRADE_LABELS,
 } from './lib/extraLabels';
 import {
   auth,
   completeGoogleRedirectSignIn,
+  getGoogleChatAccessToken,
   signInWithGoogle,
   signOutAccount,
   testConnection,
@@ -73,11 +84,19 @@ import { CharacterAvatar } from './components/CharacterAvatar';
 import { RichMessageText } from './components/RichMessageText';
 import { ContextDrawer, SWITCH_TEST_LINES } from './components/ContextDrawer';
 import { CharactersView } from './components/CharactersView';
-import { LanguagesView } from './components/LanguagesView';
+import { SearchView } from './components/SearchView';
+import { AccountView } from './components/AccountView';
+import { GoogleChatView } from './components/GoogleChatView';
+import { ChatsListView } from './components/ChatsListView';
+import { PersonaModal } from './components/PersonaModal';
 import { CreateCharacterModal } from './components/CreateCharacterModal';
+import { WelcomeCover } from './components/WelcomeCover';
+import { HomeLoungeView, PARLOR_BACKDROP_URL } from './components/HomeLoungeView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
 const STORAGE_KEY = 'novera_chai_studio_v3';
+
+const DEFAULT_FAVORITES = ['levi_ackerman', 'gojo_satoru', 'ibn_sina'];
 
 interface PersistedState {
   uiLanguage: SupportedLanguage;
@@ -85,8 +104,11 @@ interface PersistedState {
   readingScale: ReadingScale;
   ageTier?: AgeTier;
   chatBackdropEnabled?: boolean;
+  replyChoicesEnabled?: boolean;
+  favoriteIds?: string[];
   customCharacters: CharacterProfile[];
   characterOverrides?: Record<string, Partial<CharacterProfile>>;
+  userPersonas?: UserPersonaProfile[];
   conversations: Record<string, ConversationRecord>;
 }
 
@@ -94,6 +116,7 @@ interface SwipeAlternative {
   content: string;
   language: SupportedLanguage;
   mood?: CharacterMood;
+  toneTag?: string;
 }
 
 const SIDEBAR_FILTERS: Array<'all' | CharacterCategory> = [
@@ -135,7 +158,7 @@ function loadPersistedState(): PersistedState {
       typeof parsed.activeCharacterId === 'string' &&
       allChars.some((c) => c.id === parsed.activeCharacterId)
         ? parsed.activeCharacterId
-        : 'dohyun';
+        : 'levi_ackerman';
 
     const readingScale: ReadingScale =
       parsed.readingScale === 'sm' || parsed.readingScale === 'lg'
@@ -151,22 +174,31 @@ function loadPersistedState(): PersistedState {
       ageTier,
       chatBackdropEnabled:
         typeof parsed.chatBackdropEnabled === 'boolean' ? parsed.chatBackdropEnabled : true,
+      replyChoicesEnabled:
+        typeof parsed.replyChoicesEnabled === 'boolean' ? parsed.replyChoicesEnabled : true,
+      favoriteIds: Array.isArray(parsed.favoriteIds)
+        ? parsed.favoriteIds
+        : DEFAULT_FAVORITES,
       customCharacters,
       characterOverrides:
         parsed.characterOverrides && typeof parsed.characterOverrides === 'object'
           ? parsed.characterOverrides
           : {},
+      userPersonas: Array.isArray(parsed.userPersonas) ? parsed.userPersonas : [],
       conversations: mergedConvs,
     };
   } catch {
     return {
       uiLanguage: 'ar',
-      activeCharacterId: 'kieran',
+      activeCharacterId: 'levi_ackerman',
       readingScale: 'md',
       ageTier: 'standard',
       chatBackdropEnabled: true,
+      replyChoicesEnabled: true,
+      favoriteIds: DEFAULT_FAVORITES,
       customCharacters: [],
       characterOverrides: {},
+      userPersonas: [],
       conversations: createInitialConversations(DEFAULT_CHARACTERS, 'ar'),
     };
   }
@@ -175,7 +207,10 @@ function loadPersistedState(): PersistedState {
 export default function App() {
   const [initialState] = useState<PersistedState>(() => loadPersistedState());
   const [uiLanguage, setUiLanguage] = useState<SupportedLanguage>(initialState.uiLanguage);
-  const [activeView, setActiveView] = useState<ActiveView>('studio');
+  const [activeView, setActiveView] = useState<ActiveView>('home');
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(
+    initialState.favoriteIds ?? DEFAULT_FAVORITES
+  );
   const [customCharacters, setCustomCharacters] = useState<CharacterProfile[]>(
     initialState.customCharacters
   );
@@ -190,11 +225,18 @@ export default function App() {
   const [chatBackdropEnabled, setChatBackdropEnabled] = useState<boolean>(
     initialState.chatBackdropEnabled ?? true
   );
+  const [replyChoicesEnabled, setReplyChoicesEnabled] = useState<boolean>(
+    initialState.replyChoicesEnabled ?? true
+  );
+  const [showWelcomeCover, setShowWelcomeCover] = useState<boolean>(true);
   const [characterOverrides, setCharacterOverrides] = useState<
     Record<string, Partial<CharacterProfile>>
   >(initialState.characterOverrides ?? {});
   const [cloudCharacters, setCloudCharacters] = useState<CharacterProfile[]>([]);
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(null);
+  const [googleChatToken, setGoogleChatToken] = useState<string | null>(() =>
+    getGoogleChatAccessToken()
+  );
   const [authReady, setAuthReady] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [isSummarizingMemory, setIsSummarizingMemory] = useState(false);
@@ -205,6 +247,7 @@ export default function App() {
 
   const [draft, setDraft] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
 
@@ -212,8 +255,15 @@ export default function App() {
   const [swipeHistory, setSwipeHistory] = useState<Record<string, SwipeAlternative[]>>({});
   const [swipeIndex, setSwipeIndex] = useState<Record<string, number>>({});
 
+  const bgAltsAbortRef = useRef<AbortController | null>(null);
+
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingCharacter, setEditingCharacter] = useState<CharacterProfile | null>(null);
+  const [userPersonas, setUserPersonas] = useState<UserPersonaProfile[]>(
+    initialState.userPersonas ?? []
+  );
+  const [showPersonaModal, setShowPersonaModal] = useState(false);
+  const [openPersonaEditorDirectly, setOpenPersonaEditorDirectly] = useState(false);
   const [showContextDesktop, setShowContextDesktop] = useState(true);
   const [showSidebarMobile, setShowSidebarMobile] = useState(false);
   const [showContextMobile, setShowContextMobile] = useState(false);
@@ -221,7 +271,11 @@ export default function App() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [openMeaningIds, setOpenMeaningIds] = useState<Record<string, boolean>>({});
   const [loadingMeaningIds, setLoadingMeaningIds] = useState<Record<string, boolean>>({});
+  const [isComposerMultiline, setIsComposerMultiline] = useState(false);
+  const [isComposerOverflow, setIsComposerOverflow] = useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
 
+  const messagesScrollRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -300,7 +354,30 @@ export default function App() {
   const t = UI_TRANSLATIONS[uiLanguage];
   const extra = EXTRA_LABELS[uiLanguage];
   const u = STUDIO_UPGRADE_LABELS[uiLanguage];
+  const launch = LAUNCH_LABELS[uiLanguage];
+  const personaLabels = PERSONA_LABELS[uiLanguage];
   const uiMeta = getLanguageMeta(uiLanguage);
+
+  const activeChatPersona = useMemo(() => {
+    if (activeConversation.userPersonaId) {
+      return userPersonas.find((p) => p.id === activeConversation.userPersonaId) ?? null;
+    }
+    return userPersonas.find((p) => p.isDefault) ?? null;
+  }, [activeConversation.userPersonaId, userPersonas]);
+
+  const featuredCharacters = useMemo(() => {
+    const picks = [
+      'levi_ackerman',
+      'gojo_satoru',
+      'ibn_sina',
+      'socrates',
+      'danny_phantom',
+      'ben_tennyson',
+    ]
+      .map((id) => allCharacters.find((c) => c.id === id))
+      .filter((c): c is CharacterProfile => Boolean(c));
+    return picks.length >= 3 ? picks : allCharacters.slice(0, 3);
+  }, [allCharacters]);
 
   useEffect(() => {
     document.documentElement.lang = uiLanguage;
@@ -310,13 +387,17 @@ export default function App() {
   // Startup Firestore connection check & Google Auth readiness gate
   useEffect(() => {
     testConnection();
-    completeGoogleRedirectSignIn();
+    completeGoogleRedirectSignIn().then(() => {
+      const token = getGoogleChatAccessToken();
+      if (token) setGoogleChatToken(token);
+    });
     const unsub = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
       setAuthReady(true);
 
       if (!user) {
         setCloudCharacters([]);
+        setGoogleChatToken(null);
         return;
       }
 
@@ -393,8 +474,11 @@ export default function App() {
         readingScale,
         ageTier,
         chatBackdropEnabled,
+        replyChoicesEnabled,
+        favoriteIds,
         customCharacters,
         characterOverrides,
+        userPersonas,
         conversations,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -407,14 +491,37 @@ export default function App() {
     readingScale,
     ageTier,
     chatBackdropEnabled,
+    replyChoicesEnabled,
+    favoriteIds,
     customCharacters,
     characterOverrides,
+    userPersonas,
     conversations,
   ]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeConversation.messages.length, isSending, activeCharacter.id]);
+    messagesEndRef.current?.scrollIntoView({
+      behavior: streamingMsgId ? 'auto' : 'smooth',
+    });
+  }, [
+    activeConversation.messages.length,
+    activeConversation.messages[activeConversation.messages.length - 1]?.content.length,
+    isSending,
+    streamingMsgId,
+    activeCharacter.id,
+  ]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const maxHeight = 260;
+    const rawHeight = el.scrollHeight;
+    const nextHeight = Math.max(44, Math.min(rawHeight, maxHeight));
+    el.style.height = `${nextHeight}px`;
+    setIsComposerMultiline(rawHeight > 54 || draft.includes('\n'));
+    setIsComposerOverflow(rawHeight > maxHeight);
+  }, [draft, activeView, activeCharacter.id]);
 
   const liveDetection = useMemo(() => {
     if (!draft.trim()) {
@@ -441,6 +548,12 @@ export default function App() {
     setErrorMessage(null);
     setLastFailedPrompt(null);
     setShowSidebarMobile(false);
+  }
+
+  function handleToggleFavorite(charId: string) {
+    setFavoriteIds((prev) =>
+      prev.includes(charId) ? prev.filter((id) => id !== charId) : [charId, ...prev]
+    );
   }
 
   function updateConversation(
@@ -564,7 +677,7 @@ export default function App() {
   function handleSaveMemory(notes: string) {
     const nextConv: ConversationRecord = {
       ...activeConversation,
-      memoryNotes: notes.slice(0, 5000),
+      memoryNotes: notes.slice(0, 6500),
       updatedAt: new Date().toISOString(),
     };
     updateConversation(activeCharacter.id, () => nextConv);
@@ -574,11 +687,48 @@ export default function App() {
   function handleSavePersona(persona: string) {
     const nextConv: ConversationRecord = {
       ...activeConversation,
-      userPersona: persona.slice(0, 1000),
+      userPersona: persona.slice(0, 1200),
       updatedAt: new Date().toISOString(),
     };
     updateConversation(activeCharacter.id, () => nextConv);
     persistConvMeta(nextConv);
+  }
+
+  function handleSelectChatPersona(personaId: string | undefined) {
+    const nextConv: ConversationRecord = {
+      ...activeConversation,
+      userPersonaId: personaId,
+      updatedAt: new Date().toISOString(),
+    };
+    updateConversation(activeCharacter.id, () => nextConv);
+    persistConvMeta(nextConv);
+  }
+
+  function handleSavePersonaProfile(saved: UserPersonaProfile) {
+    setUserPersonas((prev) => {
+      const cleaned = saved.isDefault
+        ? prev.map((item) => ({ ...item, isDefault: false }))
+        : prev;
+      return cleaned.some((item) => item.id === saved.id)
+        ? cleaned.map((item) => (item.id === saved.id ? saved : item))
+        : [saved, ...cleaned];
+    });
+    if (activeView === 'studio') {
+      handleSelectChatPersona(saved.id);
+    }
+  }
+
+  function handleDeletePersonaProfile(personaId: string) {
+    setUserPersonas((prev) => prev.filter((item) => item.id !== personaId));
+    setConversations((prev) => {
+      const next = { ...prev };
+      for (const [key, conv] of Object.entries(next)) {
+        if (conv.userPersonaId === personaId) {
+          next[key] = { ...conv, userPersonaId: undefined };
+        }
+      }
+      return next;
+    });
   }
 
   function handlePinMessageToMemory(msg: ChatMessage) {
@@ -661,8 +811,11 @@ export default function App() {
   function handleSaveCharacter(
     char: CharacterProfile,
     defaultMode: ReplyLanguageMode,
-    isEdit: boolean
+    isEdit: boolean,
+    initialMemory?: string
   ) {
+    const trimmedMemory = (initialMemory ?? '').trim().slice(0, 6500);
+
     if (isEdit) {
       if (char.isCustom) {
         setCustomCharacters((prev) =>
@@ -683,12 +836,21 @@ export default function App() {
             imageFocus: char.imageFocus,
             scenario: char.scenario,
             personality: char.personality,
+            backstory: char.backstory,
+            speechStyle: char.speechStyle,
             role: char.role,
             visibility: char.visibility,
             accentColor: char.accentColor,
             greetings: char.greetings,
             voicePrompt: char.voicePrompt,
           },
+        }));
+      }
+      if (trimmedMemory) {
+        updateConversation(char.id, (prev) => ({
+          ...prev,
+          memoryNotes: trimmedMemory,
+          updatedAt: new Date().toISOString(),
         }));
       }
       setEditingCharacter(null);
@@ -720,6 +882,9 @@ export default function App() {
       detectionConfidence: 'high',
     };
 
+    const seededMemory =
+      trimmedMemory || (char.backstory?.[uiLanguage] ?? '').trim().slice(0, 6500);
+
     const newConv: ConversationRecord = {
       id: `conv_${char.id}`,
       characterId: char.id,
@@ -727,7 +892,7 @@ export default function App() {
       narrativeStyle: 'story',
       lastDetectedLanguage: greetingLang,
       currentMood: initialMood,
-      memoryNotes: '',
+      memoryNotes: seededMemory,
       userPersona: '',
       updatedAt: now,
       messages: [initMsg],
@@ -841,82 +1006,221 @@ export default function App() {
       }));
     }
 
-    try {
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          character: {
-            name: char.name,
-            category: char.category,
-            universe: char.universe,
-            scenario: char.scenario[uiLanguage],
-            voicePrompt: char.voicePrompt,
-            role: char.role[uiLanguage],
-            personality: char.personality[uiLanguage],
-          },
-          history: baseHistory.slice(-80).map((m) => ({
-            role: m.role,
-            content: m.content,
-            language: m.language,
-          })),
-          message: text,
-          replyLanguageMode: conv.replyLanguageMode,
-          detectedHint: detected.code,
-          narrativeStyle: conv.narrativeStyle,
-          ageTier,
-          memoryNotes: conv.memoryNotes,
-          userPersona: conv.userPersona ?? '',
-        }),
-      });
+    const selectedPersona = conv.userPersonaId
+      ? userPersonas.find((p) => p.id === conv.userPersonaId)
+      : userPersonas.find((p) => p.isDefault);
+    const personaParts: string[] = [];
+    if (selectedPersona) {
+      const desc = selectedPersona.description.trim();
+      personaParts.push(desc ? `${selectedPersona.name}: ${desc}` : selectedPersona.name);
+    }
+    const inlinePersona = (conv.userPersona ?? '').trim();
+    if (inlinePersona && (!selectedPersona || inlinePersona !== selectedPersona.description.trim())) {
+      personaParts.push(inlinePersona);
+    }
+    const effectiveUserPersona = personaParts.join('\n').slice(0, 1600);
 
-      const data = (await response.json()) as {
-        reply?: string;
-        detectedUserLanguage?: string;
-        replyLanguage?: string;
-        mood?: CharacterMood;
-        error?: string;
-      };
+    bgAltsAbortRef.current?.abort();
+    const altsController = new AbortController();
+    bgAltsAbortRef.current = altsController;
 
-      if (!response.ok || !data.reply) {
-        throw new Error(data.error || t.errorGeneric);
+    const payloadBody = {
+      character: {
+        name: char.name,
+        category: char.category,
+        universe: char.universe,
+        scenario: char.scenario[uiLanguage],
+        voicePrompt: char.voicePrompt,
+        role: char.role[uiLanguage],
+        personality: char.personality[uiLanguage],
+        backstory: char.backstory?.[uiLanguage] ?? '',
+        speechStyle: char.speechStyle?.[uiLanguage] ?? '',
+      },
+      history: baseHistory.slice(-18).map((m) => ({
+        role: m.role,
+        content: m.content,
+        language: m.language,
+      })),
+      message: text,
+      replyLanguageMode: conv.replyLanguageMode,
+      detectedHint: detected.code,
+      narrativeStyle: conv.narrativeStyle,
+      ageTier,
+      memoryNotes: conv.memoryNotes,
+      userPersona: effectiveUserPersona,
+      includeChoices: replyChoicesEnabled,
+    };
+
+    const targetAssistantId = options?.rerollTargetId ?? `msg_a_${Date.now()}`;
+    let confirmedUserLang: SupportedLanguage = detected.code;
+    let replyLang: SupportedLanguage =
+      conv.replyLanguageMode !== 'auto' ? conv.replyLanguageMode : detected.code;
+    let nextMood: CharacterMood = conv.currentMood ?? 'calm';
+    let accumulated = '';
+    let insertedAssistantBubble = false;
+
+    const applyStreamChunk = (currentText: string) => {
+      if (options?.rerollTargetId) {
+        updateConversation(char.id, (prev) => ({
+          ...prev,
+          messages: prev.messages.map((m) =>
+            m.id === targetAssistantId
+              ? {
+                  ...m,
+                  content: currentText,
+                  language: replyLang,
+                  dir: getDirectionForLanguage(replyLang),
+                }
+              : m
+          ),
+          updatedAt: new Date().toISOString(),
+        }));
+        return;
       }
 
-      const confirmedUserLang: SupportedLanguage = isSupportedLanguage(data.detectedUserLanguage)
-        ? data.detectedUserLanguage
-        : detected.code;
+      if (!insertedAssistantBubble) {
+        insertedAssistantBubble = true;
+        const assistantMessage: ChatMessage = {
+          id: targetAssistantId,
+          role: 'assistant',
+          content: currentText,
+          createdAt: new Date().toISOString(),
+          language: replyLang,
+          dir: getDirectionForLanguage(replyLang),
+          mood: nextMood,
+          detectionConfidence: 'high',
+          switchedFrom:
+            conv.replyLanguageMode === 'auto' && prevDetected !== confirmedUserLang
+              ? prevDetected
+              : undefined,
+        };
+        updateConversation(char.id, (prev) => ({
+          ...prev,
+          lastDetectedLanguage: confirmedUserLang,
+          messages: [...prev.messages, assistantMessage],
+          updatedAt: new Date().toISOString(),
+        }));
+      } else {
+        updateConversation(char.id, (prev) => ({
+          ...prev,
+          messages: prev.messages.map((m) =>
+            m.id === targetAssistantId ? { ...m, content: currentText } : m
+          ),
+        }));
+      }
+    };
 
-      const replyLang: SupportedLanguage = isSupportedLanguage(data.replyLanguage)
-        ? data.replyLanguage
-        : conv.replyLanguageMode !== 'auto'
-          ? conv.replyLanguageMode
-          : confirmedUserLang;
+    try {
+      const response = await fetch('/api/chat-stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payloadBody),
+      });
 
-      const nextMood: CharacterMood = data.mood ?? conv.currentMood ?? 'calm';
+      if (!response.ok || !response.body) {
+        const errJson = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errJson.error || t.errorGeneric);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuffer = '';
+      let markedStreaming = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+
+        let sepIdx = sseBuffer.indexOf('\n\n');
+        while (sepIdx !== -1) {
+          const rawBlock = sseBuffer.slice(0, sepIdx);
+          sseBuffer = sseBuffer.slice(sepIdx + 2);
+
+          for (const line of rawBlock.split('\n')) {
+            if (!line.startsWith('data:')) continue;
+            const jsonStr = line.slice(5).trim();
+            if (!jsonStr) continue;
+            try {
+              const evt = JSON.parse(jsonStr) as {
+                type?: string;
+                text?: string;
+                mood?: CharacterMood;
+                replyLanguage?: string;
+                detectedUserLanguage?: string;
+                error?: string;
+              };
+
+              if (evt.type === 'meta') {
+                if (isSupportedLanguage(evt.detectedUserLanguage)) {
+                  confirmedUserLang = evt.detectedUserLanguage;
+                }
+                if (isSupportedLanguage(evt.replyLanguage)) {
+                  replyLang = evt.replyLanguage;
+                }
+              } else if (evt.type === 'delta' && evt.text) {
+                accumulated += evt.text;
+                if (!markedStreaming) {
+                  markedStreaming = true;
+                  setStreamingMsgId(targetAssistantId);
+                }
+                applyStreamChunk(accumulated);
+              } else if (evt.type === 'done') {
+                if (evt.mood) nextMood = evt.mood;
+                if (isSupportedLanguage(evt.replyLanguage)) replyLang = evt.replyLanguage;
+                if (isSupportedLanguage(evt.detectedUserLanguage)) {
+                  confirmedUserLang = evt.detectedUserLanguage;
+                }
+              } else if (evt.type === 'error') {
+                throw new Error(evt.error || t.errorGeneric);
+              }
+            } catch (parseErr) {
+              if (parseErr instanceof Error && parseErr.message !== t.errorGeneric) {
+                // Re-throw explicit SSE errors cleanly
+                if (jsonStr.includes('"type":"error"')) {
+                  throw parseErr;
+                }
+              }
+            }
+          }
+
+          sepIdx = sseBuffer.indexOf('\n\n');
+        }
+      }
+
+      const finalReply = accumulated.trim();
+      if (!finalReply) {
+        throw new Error(t.errorGeneric);
+      }
+
+      const primaryChoice: SwipeAlternative = {
+        content: finalReply,
+        language: replyLang,
+        mood: nextMood,
+      };
 
       if (options?.rerollTargetId) {
-        const targetId = options.rerollTargetId;
-        const existingMsg = conv.messages.find((m) => m.id === targetId);
-        const existingAlts = swipeHistory[targetId] ?? (
+        const existingMsg = conv.messages.find((m) => m.id === targetAssistantId);
+        const existingAlts = swipeHistory[targetAssistantId] ?? (
           existingMsg
             ? [{ content: existingMsg.content, language: existingMsg.language, mood: existingMsg.mood }]
             : []
         );
-        const newAlts: SwipeAlternative[] = [
-          ...existingAlts,
-          { content: data.reply, language: replyLang, mood: nextMood },
-        ];
-        setSwipeHistory((prev) => ({ ...prev, [targetId]: newAlts }));
-        setSwipeIndex((prev) => ({ ...prev, [targetId]: newAlts.length - 1 }));
+        const newAlts = existingAlts.some((e) => e.content === finalReply)
+          ? existingAlts
+          : [...existingAlts, primaryChoice];
+        const newIdx = existingAlts.length < newAlts.length ? existingAlts.length : newAlts.length - 1;
+        setSwipeHistory((prev) => ({ ...prev, [targetAssistantId]: newAlts }));
+        setSwipeIndex((prev) => ({ ...prev, [targetAssistantId]: newIdx }));
 
         updateConversation(char.id, (prev) => ({
           ...prev,
           currentMood: nextMood,
           messages: prev.messages.map((m) =>
-            m.id === targetId
+            m.id === targetAssistantId
               ? {
                   ...m,
-                  content: data.reply!,
+                  content: finalReply,
                   language: replyLang,
                   dir: getDirectionForLanguage(replyLang),
                   mood: nextMood,
@@ -926,10 +1230,10 @@ export default function App() {
           updatedAt: new Date().toISOString(),
         }));
       } else {
-        const assistantMessage: ChatMessage = {
-          id: `msg_a_${Date.now()}`,
+        const finalAssistantMsg: ChatMessage = {
+          id: targetAssistantId,
           role: 'assistant',
-          content: data.reply,
+          content: finalReply,
           createdAt: new Date().toISOString(),
           language: replyLang,
           dir: getDirectionForLanguage(replyLang),
@@ -941,31 +1245,31 @@ export default function App() {
               : undefined,
         };
 
-        updateConversation(char.id, (prev) => {
-          const updatedMsgs = prev.messages.map((m) =>
-            m.id === userMsgId
-              ? {
-                  ...m,
-                  language: confirmedUserLang,
-                  dir: getDirectionForLanguage(confirmedUserLang),
-                  detectionConfidence: 'high' as const,
-                  switchedFrom:
-                    conv.replyLanguageMode === 'auto' && prevDetected !== confirmedUserLang
-                      ? prevDetected
-                      : undefined,
-                }
-              : m
-          );
-          return {
-            ...prev,
-            lastDetectedLanguage: confirmedUserLang,
-            currentMood: nextMood,
-            messages: [...updatedMsgs, assistantMessage],
-            updatedAt: new Date().toISOString(),
-          };
-        });
+        updateConversation(char.id, (prev) => ({
+          ...prev,
+          lastDetectedLanguage: confirmedUserLang,
+          currentMood: nextMood,
+          messages: prev.messages.map((m) => {
+            if (m.id === userMsgId) {
+              return {
+                ...m,
+                language: confirmedUserLang,
+                dir: getDirectionForLanguage(confirmedUserLang),
+                detectionConfidence: 'high' as const,
+                switchedFrom:
+                  conv.replyLanguageMode === 'auto' && prevDetected !== confirmedUserLang
+                    ? prevDetected
+                    : undefined,
+              };
+            }
+            if (m.id === targetAssistantId) {
+              return finalAssistantMsg;
+            }
+            return m;
+          }),
+          updatedAt: new Date().toISOString(),
+        }));
 
-        // Persist conversation meta FIRST, then user & assistant messages (satisfies parent exists() rule)
         if (currentUser) {
           const metaToSave: ConversationRecord = {
             ...conv,
@@ -982,7 +1286,54 @@ export default function App() {
                   dir: getDirectionForLanguage(confirmedUserLang),
                 });
               }
-              await saveMessageToCloud(currentUser.uid, char.id, assistantMessage);
+              await saveMessageToCloud(currentUser.uid, char.id, finalAssistantMsg);
+            })
+            .catch(() => {});
+        }
+
+        // Non-blocking background generation of alternative reaction choices (never delays chat!)
+        if (replyChoicesEnabled) {
+          fetch('/api/chat-alternatives', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: altsController.signal,
+            body: JSON.stringify({
+              ...payloadBody,
+              replyLanguageMode: replyLang,
+              detectedHint: confirmedUserLang,
+              primaryReply: finalReply,
+            }),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((altData: { alternatives?: Array<{ reply?: string; mood?: CharacterMood; toneTag?: string }> } | null) => {
+              if (!altData?.alternatives?.length) return;
+              const extraAlts: ReplyChoiceOption[] = altData.alternatives
+                .filter((a) => typeof a?.reply === 'string' && a.reply.trim().length > 0)
+                .map((a) => ({
+                  content: a.reply!.trim(),
+                  language: replyLang,
+                  mood: a.mood ?? nextMood,
+                  toneTag: a.toneTag,
+                }));
+              if (extraAlts.length === 0) return;
+
+              const combined: ReplyChoiceOption[] = [
+                {
+                  content: finalReply,
+                  language: replyLang,
+                  mood: nextMood,
+                  toneTag: getMoodLabel(nextMood, uiLanguage),
+                },
+                ...extraAlts,
+              ];
+              setSwipeHistory((prev) => ({ ...prev, [targetAssistantId]: combined }));
+              setSwipeIndex((prev) => ({ ...prev, [targetAssistantId]: 0 }));
+              updateConversation(char.id, (prev) => ({
+                ...prev,
+                messages: prev.messages.map((m) =>
+                  m.id === targetAssistantId ? { ...m, alternatives: combined } : m
+                ),
+              }));
             })
             .catch(() => {});
         }
@@ -992,6 +1343,7 @@ export default function App() {
       setErrorMessage(msg);
       setLastFailedPrompt(text);
     } finally {
+      setStreamingMsgId(null);
       setIsSending(false);
     }
   }
@@ -1011,13 +1363,15 @@ export default function App() {
     });
   }
 
-  function handleSwipeSelect(messageId: string, delta: number) {
-    const alts = swipeHistory[messageId];
-    if (!alts || alts.length <= 1) return;
-    const curr = swipeIndex[messageId] ?? alts.length - 1;
-    const nextIdx = (curr + delta + alts.length) % alts.length;
-    const chosen = alts[nextIdx];
-    setSwipeIndex((prev) => ({ ...prev, [messageId]: nextIdx }));
+  function handleSelectReplyIndex(messageId: string, nextIdx: number, sourceAlts?: SwipeAlternative[]) {
+    const alts = sourceAlts ?? swipeHistory[messageId] ?? [];
+    if (alts.length === 0) return;
+    const safeIdx = ((nextIdx % alts.length) + alts.length) % alts.length;
+    const chosen = alts[safeIdx];
+    if (!swipeHistory[messageId]) {
+      setSwipeHistory((prev) => ({ ...prev, [messageId]: alts }));
+    }
+    setSwipeIndex((prev) => ({ ...prev, [messageId]: safeIdx }));
     updateConversation(activeCharacter.id, (prev) => ({
       ...prev,
       currentMood: chosen.mood ?? prev.currentMood,
@@ -1033,6 +1387,13 @@ export default function App() {
           : m
       ),
     }));
+  }
+
+  function handleSwipeSelect(messageId: string, delta: number, sourceAlts?: SwipeAlternative[]) {
+    const alts = sourceAlts ?? swipeHistory[messageId] ?? [];
+    if (alts.length <= 1) return;
+    const curr = swipeIndex[messageId] ?? 0;
+    handleSelectReplyIndex(messageId, curr + delta, alts);
   }
 
   async function handleToggleMeaning(message: ChatMessage) {
@@ -1091,14 +1452,17 @@ export default function App() {
   }
 
   const sidebarList = (
-    <div className="flex h-full flex-col bg-[#12141A]">
-      <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
-        <span className="text-xs font-semibold text-white">{t.conversationsSidebarTitle}</span>
+    <div className="flex h-full flex-col bg-[#0E0A18]">
+      <div className="flex items-center justify-between border-b border-purple-500/20 px-4 py-3">
+        <span className="text-xs font-semibold text-white">{launch.savedChatsTab}</span>
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => setShowCreateModal(true)}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#A1A1AA] transition-colors hover:bg-white/10 hover:text-white"
+            onClick={() => {
+              setEditingCharacter(null);
+              setShowCreateModal(true);
+            }}
+            className="flex h-8 w-8 items-center justify-center rounded-lg bg-purple-600/25 text-purple-200 transition-colors hover:bg-purple-600 hover:text-white"
             title={t.createCharacterButton}
             aria-label={t.createCharacterButton}
           >
@@ -1107,7 +1471,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShowSidebarMobile(false)}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#A1A1AA] hover:bg-white/10 md:hidden"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#A79EC7] hover:bg-purple-500/15 md:hidden"
             aria-label={t.cancelButton}
           >
             <X className="h-4 w-4" />
@@ -1115,24 +1479,40 @@ export default function App() {
         </div>
       </div>
 
-      {/* Sidebar Search */}
-      <div className="border-b border-white/[0.06] px-2.5 pt-2.5 pb-2">
+      {/* Quick Switch to Google Chat Workspace */}
+      <div className="border-b border-purple-500/15 px-2.5 pt-2.5 pb-2">
+        <button
+          type="button"
+          onClick={() => {
+            setShowSidebarMobile(false);
+            setActiveView('googleChat');
+          }}
+          className="mb-2 flex w-full items-center justify-between rounded-xl border border-purple-500/25 bg-[#160F29] px-3 py-2 text-xs font-medium text-purple-100 transition-colors hover:border-purple-400/55 hover:bg-purple-600/25"
+        >
+          <span className="inline-flex items-center gap-2">
+            <MessagesSquare className="h-3.5 w-3.5 text-purple-300" />
+            <span>{launch.workspaceChatsTab}</span>
+          </span>
+          <span className="text-[10.5px] text-purple-300">Chai</span>
+        </button>
+
+        {/* Sidebar Search */}
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#71717A] start-2.5" />
+          <Search className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-purple-300/60 start-2.5" />
           <input
             type="text"
             dir="auto"
             value={sidebarQuery}
             onChange={(e) => setSidebarQuery(e.target.value)}
             placeholder={extra.searchCharactersPlaceholder}
-            className="h-8 w-full rounded-lg border border-white/10 bg-[#0C0D10] ps-8 pe-7 text-xs text-white placeholder:text-[#71717A] outline-none focus:border-white/30"
+            className="h-8 w-full rounded-xl border border-purple-500/20 bg-[#07060B] ps-8 pe-7 text-xs text-white placeholder:text-[#7D749E] outline-none focus:border-purple-400"
           />
           {sidebarQuery ? (
             <button
               type="button"
               onClick={() => setSidebarQuery('')}
               aria-label={u.clearSearchLabel}
-              className="absolute top-1/2 -translate-y-1/2 rounded p-0.5 text-[#71717A] hover:text-white end-1.5"
+              className="absolute top-1/2 -translate-y-1/2 rounded p-0.5 text-[#9B93B8] hover:text-white end-1.5"
             >
               <X className="h-3 w-3" />
             </button>
@@ -1141,7 +1521,7 @@ export default function App() {
       </div>
 
       {/* Compact Vibe Filter Strip */}
-      <div className="flex items-center gap-1 overflow-x-auto border-b border-white/[0.06] px-2.5 py-2">
+      <div className="flex items-center gap-1 overflow-x-auto border-b border-purple-500/15 px-2.5 py-2">
         {SIDEBAR_FILTERS.map((cat) => {
           const active = sidebarFilter === cat;
           return (
@@ -1149,10 +1529,10 @@ export default function App() {
               key={cat}
               type="button"
               onClick={() => setSidebarFilter(cat)}
-              className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                 active
-                  ? 'bg-white text-[#0C0D10]'
-                  : 'text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white'
+                  ? 'bg-gradient-to-r from-[#7C3AED] to-[#9333EA] text-white'
+                  : 'text-[#A79EC7] hover:bg-purple-500/15 hover:text-white'
               }`}
             >
               {getCategoryLabel(cat, uiLanguage)}
@@ -1163,14 +1543,15 @@ export default function App() {
 
       <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
         {filteredSidebarCharacters.length === 0 ? (
-          <div className="px-3 py-6 text-center text-xs text-[#71717A]">
+          <div className="px-3 py-6 text-center text-xs text-[#9B93B8]">
             {extra.noCharactersMatch}
           </div>
         ) : null}
         {filteredSidebarCharacters.map((char) => {
           const isSelected = char.id === activeCharacter.id;
           const conv = conversations[char.id];
-          const lastMsg = conv?.messages[conv.messages.length - 1];
+          const msgCount = conv?.messages.length ?? 0;
+          const lastMsg = conv?.messages[msgCount - 1];
 
           return (
             <button
@@ -1178,7 +1559,9 @@ export default function App() {
               type="button"
               onClick={() => selectCharacter(char.id)}
               className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-start transition-colors ${
-                isSelected ? 'bg-white/[0.1]' : 'hover:bg-white/[0.05]'
+                isSelected
+                  ? 'bg-purple-600/25 ring-1 ring-purple-400/40'
+                  : 'hover:bg-purple-500/10'
               }`}
             >
               <CharacterAvatar character={char} size="sm" />
@@ -1192,13 +1575,13 @@ export default function App() {
                       <Lock className="h-3 w-3 shrink-0 text-amber-300" />
                     ) : null}
                   </span>
-                  <span className="text-[10px] text-[#9CA3AF] shrink-0">
-                    {getUniverseLabel(char.universe, uiLanguage)}
+                  <span className="text-[10px] text-purple-300/80 shrink-0 tabular-nums">
+                    {msgCount > 1 ? `${msgCount}` : getUniverseLabel(char.universe, uiLanguage)}
                   </span>
                 </div>
                 <p
                   dir={lastMsg?.dir ?? uiMeta.dir}
-                  className="mt-0.5 truncate text-xs text-[#9CA3AF]"
+                  className="mt-0.5 truncate text-xs text-[#A79EC7]"
                 >
                   {lastMsg ? lastMsg.content.replace(/\*/g, '') : char.role[uiLanguage]}
                 </p>
@@ -1221,19 +1604,52 @@ export default function App() {
   const currentMoodLabel = getMoodLabel(activeConversation.currentMood, uiLanguage);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0C0D10] text-[#F4F4F6]">
+    <div className="flex min-h-[100dvh] flex-col bg-[#07060B] text-[#F5F3FF] overflow-x-clip">
       <Header
         activeView={activeView}
         onSelectView={setActiveView}
+        onOpenCreateCharacter={() => {
+          setEditingCharacter(null);
+          setShowCreateModal(true);
+        }}
+        onShowWelcome={() => setShowWelcomeCover(true)}
         uiLanguage={uiLanguage}
-        onChangeUiLanguage={handleChangeUiLanguage}
         user={currentUser}
-        authLoading={authLoading}
-        onSignIn={handleGoogleSignIn}
-        onSignOut={handleGoogleSignOut}
       />
 
-      {activeView === 'characters' ? (
+      {activeView === 'home' || activeView === 'favorites' ? (
+        <HomeLoungeView
+          mode={activeView === 'favorites' ? 'favorites' : 'home'}
+          characters={allCharacters}
+          conversations={conversations}
+          favoriteIds={favoriteIds}
+          uiLanguage={uiLanguage}
+          user={currentUser}
+          onSelectCharacter={selectCharacter}
+          onToggleFavorite={handleToggleFavorite}
+          onOpenCreateCharacter={() => {
+            setEditingCharacter(null);
+            setShowCreateModal(true);
+          }}
+          onOpenSearch={() => setActiveView('search')}
+          onOpenChats={() => setActiveView('chats')}
+          onOpenAccount={() => setActiveView('account')}
+          onBrowseAllCharacters={() => setActiveView('characters')}
+        />
+      ) : activeView === 'chats' ? (
+        <ChatsListView
+          characters={allCharacters}
+          conversations={conversations}
+          activeCharacterId={activeCharacter.id}
+          uiLanguage={uiLanguage}
+          onSelectCharacter={selectCharacter}
+          onOpenCreateCharacter={() => {
+            setEditingCharacter(null);
+            setShowCreateModal(true);
+          }}
+          onOpenGoogleChat={() => setActiveView('googleChat')}
+        />
+      ) : activeView === 'characters' ? (
         <CharactersView
           characters={allCharacters}
           conversations={conversations}
@@ -1247,11 +1663,35 @@ export default function App() {
             setEditingCharacter(char);
             setShowCreateModal(true);
           }}
+          onShowWelcome={() => setShowWelcomeCover(true)}
         />
-      ) : activeView === 'languages' ? (
-        <LanguagesView
+      ) : activeView === 'search' ? (
+        <SearchView
+          characters={allCharacters}
+          conversations={conversations}
+          uiLanguage={uiLanguage}
+          onSelectCharacter={selectCharacter}
+          onEditCharacter={(char) => {
+            setEditingCharacter(char);
+            setShowCreateModal(true);
+          }}
+        />
+      ) : activeView === 'account' ? (
+        <AccountView
           uiLanguage={uiLanguage}
           onChangeUiLanguage={handleChangeUiLanguage}
+          user={currentUser}
+          authLoading={authLoading}
+          onSignIn={handleGoogleSignIn}
+          onSignOut={handleGoogleSignOut}
+          readingScale={readingScale}
+          onChangeReadingScale={handleChangeReadingScale}
+          ageTier={ageTier}
+          onChangeAgeTier={handleChangeAgeTier}
+          chatBackdropEnabled={chatBackdropEnabled}
+          onToggleBackdrop={handleToggleBackdrop}
+          replyChoicesEnabled={replyChoicesEnabled}
+          onToggleReplyChoices={() => setReplyChoicesEnabled((prev) => !prev)}
           characters={allCharacters}
           conversations={conversations}
           onResetConversationToAuto={(charId) =>
@@ -1262,11 +1702,29 @@ export default function App() {
             }))
           }
           onOpenCharacter={selectCharacter}
+          onOpenGoogleChat={() => setActiveView('googleChat')}
+          personasCount={userPersonas.length}
+          onOpenPersonas={() => {
+            setOpenPersonaEditorDirectly(false);
+            setShowPersonaModal(true);
+          }}
+        />
+      ) : activeView === 'googleChat' ? (
+        <GoogleChatView
+          uiLanguage={uiLanguage}
+          user={currentUser}
+          accessToken={googleChatToken}
+          onTokenChange={(nextToken, signedInUser) => {
+            setGoogleChatToken(nextToken);
+            if (signedInUser) {
+              setCurrentUser(signedInUser);
+            }
+          }}
         />
       ) : (
-        <div className="flex h-[calc(100vh-56px)] w-full overflow-hidden">
+        <div className="flex h-[calc(100dvh-116px)] w-full overflow-hidden">
           {/* Desktop Start Sidebar */}
-          <div className="hidden w-[276px] shrink-0 border-e border-white/[0.08] md:block">
+          <div className="hidden w-[276px] shrink-0 border-e border-purple-500/20 md:block">
             {sidebarList}
           </div>
 
@@ -1277,53 +1735,76 @@ export default function App() {
               <button
                 type="button"
                 aria-label={t.cancelButton}
-                className="flex-1 bg-black/60"
+                className="flex-1 bg-black/70"
                 onClick={() => setShowSidebarMobile(false)}
               />
             </div>
           ) : null}
 
-          {/* Main Atmospheric Chai-Inspired Conversation Canvas */}
-          <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[#0C0D10]">
-            {/* Chai-style Blurred Atmospheric Character Portrait Backdrop */}
-            {chatBackdropEnabled && activeCharacter.avatarUrl ? (
+          {/* Main Atmospheric Nocturnal Parlor Conversation Canvas */}
+          <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[#07060B]">
+            {/* Ambient Nocturnal Library Parlor Room + Character Portrait Aura */}
+            {chatBackdropEnabled ? (
               <div className="pointer-events-none absolute inset-0 overflow-hidden">
                 <img
-                  src={activeCharacter.avatarUrl}
+                  src={PARLOR_BACKDROP_URL}
                   alt=""
                   aria-hidden="true"
                   referrerPolicy="no-referrer"
-                  className="h-full w-full scale-110 object-cover opacity-[0.18] blur-[22px] transition-opacity duration-500"
-                  style={{
-                    objectPosition: `50% ${
-                      typeof activeCharacter.imageFocus === 'number'
-                        ? activeCharacter.imageFocus
-                        : 15
-                    }%`,
-                  }}
+                  className="h-full w-full scale-105 object-cover object-[50%_46%] opacity-[0.26]"
                 />
-                <div className="absolute inset-0 bg-gradient-to-b from-[#0C0D10]/70 via-[#0C0D10]/75 to-[#0C0D10]/95" />
+                {activeCharacter.avatarUrl ? (
+                  <img
+                    src={activeCharacter.avatarUrl}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 h-full w-full scale-110 object-cover opacity-[0.16] blur-[24px] transition-opacity duration-500"
+                    style={{
+                      objectPosition: `50% ${
+                        typeof activeCharacter.imageFocus === 'number'
+                          ? activeCharacter.imageFocus
+                          : 15
+                      }%`,
+                    }}
+                  />
+                ) : null}
+                <div className="absolute inset-x-0 top-0 h-[22%] bg-gradient-to-b from-[#07060B] via-[#07060B]/75 to-transparent" />
+                <div className="absolute inset-x-0 bottom-0 h-[32%] bg-gradient-to-t from-[#07060B] via-[#07060B]/85 to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-b from-[#07060B]/55 via-[#0E091B]/65 to-[#07060B]/92" />
               </div>
             ) : null}
 
-            {/* Subtle dynamic mood wash tinted by active character's vibe */}
+            {/* Subtle dynamic mood wash tinted by purple & character vibe */}
             <div
-              className="pointer-events-none absolute inset-x-0 top-0 h-80 opacity-[0.18] transition-colors duration-500"
+              className="pointer-events-none absolute inset-x-0 top-0 h-80 opacity-[0.22] transition-colors duration-500"
               style={{
-                background: `radial-gradient(ellipse at 50% 0%, ${activeCharacter.accentColor}, transparent 70%)`,
+                background: `radial-gradient(ellipse at 50% 0%, #7C3AED, transparent 70%)`,
               }}
             />
 
             {/* Conversation Header Strip */}
-            <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#101217]/80 px-4 py-3 backdrop-blur-md md:px-6">
-              <div className="flex min-w-0 items-center gap-3">
+            <div className="relative z-10 flex items-center justify-between gap-2 border-b border-purple-500/20 bg-[#0A0714]/85 px-3 py-2 backdrop-blur-md md:px-6 md:py-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveView('chats')}
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-purple-500/20 bg-[#140F24] text-[#D8D2F0] transition-colors hover:border-purple-400/50 hover:text-white"
+                  aria-label={launch.savedChatsTab}
+                >
+                  {uiMeta.dir === 'rtl' ? (
+                    <ArrowRight className="h-4.5 w-4.5" />
+                  ) : (
+                    <ArrowLeft className="h-4.5 w-4.5" />
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowSidebarMobile(true)}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-[#A1A1AA] hover:bg-white/10 hover:text-white md:hidden"
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[#B4AED0] hover:bg-purple-500/15 hover:text-white md:hidden"
                   aria-label={t.conversationsSidebarTitle}
                 >
-                  <Menu className="h-4 w-4" />
+                  <Menu className="h-5 w-5" />
                 </button>
                 <CharacterAvatar character={activeCharacter} size="sm" />
                 <div className="min-w-0">
@@ -1333,15 +1814,15 @@ export default function App() {
                     </h1>
                     {currentMoodLabel ? (
                       <>
-                        <span className="text-xs text-[#52525B]" aria-hidden="true">
+                        <span className="text-xs text-purple-400/50" aria-hidden="true">
                           ·
                         </span>
-                        <span className="truncate text-xs text-[#D4D4D8]">
+                        <span className="truncate text-xs text-purple-200/90">
                           {extra.moodPrefix} {currentMoodLabel}
                         </span>
                       </>
                     ) : null}
-                    <span className="text-xs text-[#52525B]" aria-hidden="true">
+                    <span className="text-xs text-purple-400/50" aria-hidden="true">
                       ·
                     </span>
                     <button
@@ -1356,7 +1837,7 @@ export default function App() {
                       className={`shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium transition-colors whitespace-nowrap ${
                         ageTier === 'adult18'
                           ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                          : 'bg-white/10 text-[#D4D4D8] hover:bg-white/15'
+                          : 'bg-purple-500/20 text-purple-200 hover:bg-purple-500/30'
                       }`}
                     >
                       {ageTier === 'adult18'
@@ -1364,26 +1845,26 @@ export default function App() {
                         : AGE_MODE_LABELS[uiLanguage].badgeStandard}
                     </button>
                   </div>
-                  <p className="truncate text-xs text-[#9CA3AF]">
+                  <p className="truncate text-xs text-[#9B93B8]">
                     {activeCharacter.origin[uiLanguage]}
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <label className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.05] px-2.5 py-1.5 text-xs text-[#E4E4E7]">
-                  <Languages className="h-3.5 w-3.5 text-[#A1A1AA] shrink-0" />
+                <label className="flex items-center gap-2 rounded-xl border border-purple-500/25 bg-[#130E22] px-2.5 py-1.5 text-xs text-purple-100">
+                  <Languages className="h-3.5 w-3.5 text-purple-300 shrink-0" />
                   <select
                     aria-label={t.replyLanguageLabel}
                     value={activeConversation.replyLanguageMode}
                     onChange={(e) => handleChangeReplyMode(e.target.value as ReplyLanguageMode)}
                     className="bg-transparent text-xs font-medium text-white outline-none"
                   >
-                    <option value="auto" className="bg-[#15171E] text-white">
+                    <option value="auto" className="bg-[#100C1C] text-white">
                       {t.autoDetectLabel}
                     </option>
                     {SUPPORTED_LANGUAGES.map((lang) => (
-                      <option key={lang.code} value={lang.code} className="bg-[#15171E] text-white">
+                      <option key={lang.code} value={lang.code} className="bg-[#100C1C] text-white">
                         {lang.nativeName}
                       </option>
                     ))}
@@ -1399,9 +1880,9 @@ export default function App() {
                       setShowContextDesktop((prev) => !prev);
                     }
                   }}
-                  className="flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-[#E4E4E7] transition-colors hover:bg-white/[0.1] whitespace-nowrap shrink-0"
+                  className="flex h-9 items-center gap-1.5 rounded-xl border border-purple-500/25 bg-[#130E22] px-3 text-xs font-medium text-purple-100 transition-colors hover:border-purple-400/50 hover:bg-purple-600/20 whitespace-nowrap shrink-0"
                 >
-                  <PanelRightOpen className="h-3.5 w-3.5" />
+                  <PanelRightOpen className="h-3.5 w-3.5 text-purple-300" />
                   <span className="hidden sm:inline">
                     {showContextDesktop ? t.hideContextButton : t.showContextButton}
                   </span>
@@ -1410,15 +1891,23 @@ export default function App() {
             </div>
 
             {/* Messages Stream */}
-            <div className="relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-8">
+            <div
+              ref={messagesScrollRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                setShowScrollToBottom(distFromBottom > 160);
+              }}
+              className="relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-8"
+            >
               <div className="mx-auto max-w-3xl space-y-5">
-                {/* Classic Chai Opening Scene & Events Card */}
-                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-xs leading-relaxed text-[#C4C4CC]">
-                  <div className="mb-1 flex items-center gap-2 text-[11px] font-medium text-white/90">
+                {/* Opening Scene & Backstory Card */}
+                <div className="rounded-2xl border border-purple-500/20 bg-[#120D22]/85 px-4 py-3 text-xs leading-relaxed text-[#D7D2EE] backdrop-blur-sm">
+                  <div className="mb-1 flex items-center gap-2 text-[11px] font-medium text-purple-200">
                     <span>{SCENARIO_UI_LABELS[uiLanguage].sceneBannerLabel}</span>
-                    <span className="text-white/30" aria-hidden="true">·</span>
+                    <span className="text-purple-400/50" aria-hidden="true">·</span>
                     <span>{getUniverseLabel(activeCharacter.universe, uiLanguage)}</span>
-                    <span className="text-white/30" aria-hidden="true">·</span>
+                    <span className="text-purple-400/50" aria-hidden="true">·</span>
                     <span>{getCategoryLabel(activeCharacter.category, uiLanguage)}</span>
                   </div>
                   <p>{activeCharacter.scenario[uiLanguage]}</p>
@@ -1426,13 +1915,15 @@ export default function App() {
 
                 {activeConversation.messages.map((msg) => {
                   const isUser = msg.role === 'user';
+                  const isStreamingThis = msg.id === streamingMsgId;
                   const msgLangMeta = getLanguageMeta(msg.language);
                   const nuance = msg.nuances?.[uiLanguage];
                   const isMeaningOpen = Boolean(openMeaningIds[msg.id]);
                   const isMeaningLoading = Boolean(loadingMeaningIds[msg.id]);
                   const isLastAssistant = !isUser && lastAssistantMessage?.id === msg.id;
-                  const alts = swipeHistory[msg.id] ?? [];
-                  const currentAltIdx = swipeIndex[msg.id] ?? Math.max(0, alts.length - 1);
+                  const alts: SwipeAlternative[] =
+                    swipeHistory[msg.id] ?? (msg.alternatives ?? []);
+                  const currentAltIdx = swipeIndex[msg.id] ?? 0;
 
                   return (
                     <div
@@ -1451,16 +1942,11 @@ export default function App() {
                         }`}
                       >
                         <div
-                          className={`w-full rounded-2xl px-4 py-3.5 ${
+                          className={`w-full rounded-2xl px-4 py-3.5 backdrop-blur-md ${
                             isUser
-                              ? 'text-white shadow-sm'
-                              : 'border border-white/[0.08] bg-[#161920]/95 text-[#F4F4F6]'
+                              ? 'bg-gradient-to-r from-[#6D28D9]/95 to-[#7C3AED]/95 text-white shadow-[0_8px_24px_rgba(109,40,217,0.3)]'
+                              : 'border border-purple-400/25 bg-[#120D22]/85 text-[#F5F3FF] shadow-[0_8px_28px_rgba(0,0,0,0.4)]'
                           }`}
-                          style={
-                            isUser
-                              ? { backgroundColor: activeCharacter.accentColor }
-                              : undefined
-                          }
                         >
                           <RichMessageText
                             text={msg.content}
@@ -1469,6 +1955,12 @@ export default function App() {
                             isUser={isUser}
                             scale={readingScale}
                           />
+                          {isStreamingThis ? (
+                            <span
+                              className="ms-1.5 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-purple-400 align-middle"
+                              aria-hidden="true"
+                            />
+                          ) : null}
                         </div>
 
                         {/* Optional On-Demand Nuance Translation */}
@@ -1501,6 +1993,7 @@ export default function App() {
                         ) : null}
 
                         {/* Chai-style Swipe / Reroll + Quiet Metadata */}
+                        {!isStreamingThis ? (
                         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[11px] text-[#71717A]">
                           <span className="tabular-nums">
                             {formatMessageTime(msg.createdAt, uiMeta.locale)}
@@ -1567,11 +2060,11 @@ export default function App() {
                                 <>
                                   <span aria-hidden="true">·</span>
                                   {alts.length > 1 ? (
-                                    <span className="inline-flex items-center gap-1 text-[#D4D4D8] tabular-nums">
+                                    <span className="inline-flex items-center gap-1 text-purple-200 tabular-nums">
                                       <button
                                         type="button"
-                                        onClick={() => handleSwipeSelect(msg.id, -1)}
-                                        className="rounded p-0.5 hover:bg-white/10 hover:text-white"
+                                        onClick={() => handleSwipeSelect(msg.id, -1, alts)}
+                                        className="rounded p-0.5 hover:bg-purple-500/20 hover:text-white"
                                         aria-label="Previous reply"
                                       >
                                         <ChevronLeft className="h-3 w-3" />
@@ -1581,8 +2074,8 @@ export default function App() {
                                       </span>
                                       <button
                                         type="button"
-                                        onClick={() => handleSwipeSelect(msg.id, 1)}
-                                        className="rounded p-0.5 hover:bg-white/10 hover:text-white"
+                                        onClick={() => handleSwipeSelect(msg.id, 1, alts)}
+                                        className="rounded p-0.5 hover:bg-purple-500/20 hover:text-white"
                                         aria-label="Next reply"
                                       >
                                         <ChevronRight className="h-3 w-3" />
@@ -1592,7 +2085,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={handleRerollLastReply}
-                                    className="inline-flex items-center gap-1 text-[#D4D4D8] hover:text-white transition-colors"
+                                    className="inline-flex items-center gap-1 text-purple-200 hover:text-white transition-colors"
                                   >
                                     <RefreshCw className="h-3 w-3" />
                                     <span>{extra.regenerateReply}</span>
@@ -1602,6 +2095,49 @@ export default function App() {
                             </>
                           ) : null}
                         </div>
+                        ) : null}
+
+                        {/* Direct Interactive Reply Choice Cards */}
+                        {!isStreamingThis && isLastAssistant && replyChoicesEnabled && alts.length > 1 ? (
+                          <div className="mt-2.5 w-full space-y-1.5 rounded-2xl border border-purple-500/25 bg-[#0E0A18]/90 p-2.5 backdrop-blur-md">
+                            <div className="flex items-center gap-1.5 px-1 text-[11px] font-semibold text-purple-300">
+                              <Sparkles className="h-3 w-3" />
+                              <span>{launch.chooseReplyHeading}</span>
+                            </div>
+                            <div className="grid grid-cols-1 gap-1.5">
+                              {alts.map((choice, idx) => {
+                                const isChosen = idx === currentAltIdx;
+                                const toneDisplay =
+                                  choice.toneTag ||
+                                  getMoodLabel(choice.mood, uiLanguage) ||
+                                  `#${idx + 1}`;
+                                return (
+                                  <button
+                                    key={idx}
+                                    type="button"
+                                    dir={getDirectionForLanguage(choice.language)}
+                                    onClick={() => handleSelectReplyIndex(msg.id, idx, alts)}
+                                    className={`flex w-full flex-col gap-1 rounded-xl border px-3 py-2 text-start transition-all ${
+                                      isChosen
+                                        ? 'border-purple-400 bg-purple-600/25 text-white'
+                                        : 'border-purple-500/15 bg-[#150F26]/75 text-purple-100/80 hover:border-purple-400/45 hover:text-white'
+                                    }`}
+                                  >
+                                    <div className="flex w-full items-center justify-between gap-2 text-[10.5px] font-semibold">
+                                      <span className="text-purple-300">{toneDisplay}</span>
+                                      <span className="text-purple-200/80">
+                                        {isChosen ? launch.chooseReplySelected : launch.useReplyButton}
+                                      </span>
+                                    </div>
+                                    <span className="line-clamp-2 text-xs leading-relaxed">
+                                      {choice.content.replace(/\*/g, '')}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   );
@@ -1610,7 +2146,7 @@ export default function App() {
                 {/* Suggested Banter Starters */}
                 {activeConversation.messages.length <= 1 && !isSending ? (
                   <div className="pt-2">
-                    <div className="mb-2 text-xs font-medium text-[#9CA3AF]">
+                    <div className="mb-2 text-xs font-medium text-[#9B93B8]">
                       {t.startersHeading}
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -1624,7 +2160,7 @@ export default function App() {
                           type="button"
                           onClick={() => sendMessage(starter)}
                           dir={detectTextLanguage(starter, uiLanguage).dir}
-                          className="rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2 text-start text-xs leading-relaxed text-[#E4E4E7] transition-colors hover:border-white/30 hover:bg-white/[0.08] hover:text-white"
+                          className="rounded-xl border border-purple-500/25 bg-[#130E22]/90 px-3.5 py-2 text-start text-xs leading-relaxed text-purple-100 transition-colors hover:border-purple-400/60 hover:bg-purple-600/25 hover:text-white"
                         >
                           {starter}
                         </button>
@@ -1633,11 +2169,11 @@ export default function App() {
                   </div>
                 ) : null}
 
-                {/* Expressive Composing State */}
-                {isSending ? (
+                {/* Expressive Composing State (hidden once live text begins streaming) */}
+                {isSending && !streamingMsgId ? (
                   <div className="flex items-center gap-3">
                     <CharacterAvatar character={activeCharacter} size="xs" />
-                    <div className="rounded-2xl border border-white/[0.08] bg-[#161920] px-4 py-3 text-xs text-[#A1A1AA]">
+                    <div className="rounded-2xl border border-purple-500/25 bg-[#120D22] px-4 py-3 text-xs text-purple-200">
                       {activeCharacter.name} · {t.sendingLabel}
                     </div>
                   </div>
@@ -1665,25 +2201,36 @@ export default function App() {
 
                 <div ref={messagesEndRef} />
               </div>
+
+              {showScrollToBottom ? (
+                <button
+                  type="button"
+                  onClick={() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })}
+                  aria-label="Scroll to latest message"
+                  className="sticky bottom-2 ms-auto flex h-9 w-9 items-center justify-center rounded-full border border-purple-400/35 bg-[#150F26]/90 text-purple-200 shadow-lg backdrop-blur-md transition-all hover:border-purple-400 hover:text-white"
+                >
+                  <ChevronsDown className="h-4 w-4" />
+                </button>
+              ) : null}
             </div>
 
-            {/* Interactive Chai-Style Composer & Vibe Reactions */}
-            <div className="relative z-10 border-t border-white/[0.08] bg-[#101217]/95 px-4 pb-4 pt-3 backdrop-blur-md md:px-8">
+            {/* Interactive Composer & Vibe Reactions */}
+            <div className="relative z-10 border-t border-purple-500/20 bg-[#0A0714]/95 px-3 pb-3 pt-2.5 backdrop-blur-md md:px-8 md:pb-3.5 md:pt-3">
               <div className="mx-auto max-w-3xl">
                 {/* Action helpers + One-click Vibe Pokes + Live Language Detection */}
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center gap-1.5 overflow-x-auto py-0.5">
                     <button
                       type="button"
                       onClick={() => wrapSelectionInComposer('*', '*')}
-                      className="rounded-md bg-white/[0.06] px-2.5 py-1 font-medium text-[#D4D4D8] transition-colors hover:bg-white/[0.12] hover:text-white whitespace-nowrap shrink-0"
+                      className="min-h-[34px] rounded-lg bg-purple-500/15 px-2.5 py-1 font-medium text-purple-100 transition-colors hover:bg-purple-500/30 hover:text-white whitespace-nowrap shrink-0"
                     >
                       {extra.insertAction}
                     </button>
                     <button
                       type="button"
                       onClick={() => wrapSelectionInComposer('"', '"')}
-                      className="rounded-md bg-white/[0.06] px-2.5 py-1 font-medium text-[#D4D4D8] transition-colors hover:bg-white/[0.12] hover:text-white whitespace-nowrap shrink-0"
+                      className="min-h-[34px] rounded-lg bg-purple-500/15 px-2.5 py-1 font-medium text-purple-100 transition-colors hover:bg-purple-500/30 hover:text-white whitespace-nowrap shrink-0"
                     >
                       {extra.insertDialogue}
                     </button>
@@ -1693,7 +2240,7 @@ export default function App() {
                         type="button"
                         disabled={isSending}
                         onClick={() => sendMessage(rx.prompt)}
-                        className="rounded-md bg-white/[0.04] px-2.5 py-1 font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.12] hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0"
+                        className="min-h-[34px] rounded-lg border border-purple-500/20 bg-[#130E22] px-2.5 py-1 font-medium text-[#B4AED0] transition-colors hover:border-purple-400/50 hover:text-white disabled:opacity-40 whitespace-nowrap shrink-0"
                       >
                         {rx.label}
                       </button>
@@ -1701,7 +2248,7 @@ export default function App() {
                   </div>
 
                   {/* Live real-time auto-detection readout */}
-                  <div className="flex items-center gap-1.5 text-[#9CA3AF]">
+                  <div className="flex items-center gap-1.5 text-[#9B93B8]">
                     {liveDetectedMeta ? (
                       <>
                         <span>{t.detectedLivePrefix}</span>
@@ -1725,14 +2272,48 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Input Box */}
+                {/* Auto-expanding Input Box with Circular User Persona Avatar & Round Send Button */}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
                     sendMessage(draft);
                   }}
-                  className="flex items-end gap-2.5 rounded-2xl border border-white/12 bg-[#0C0D10] p-2 transition-colors focus-within:border-white/35"
+                  className={`flex items-end gap-2 border border-purple-500/25 bg-[#110C1E] p-1.5 transition-[border-radius,border-color] duration-150 focus-within:border-purple-400 ${
+                    isComposerMultiline ? 'rounded-[26px]' : 'rounded-full'
+                  }`}
                 >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenPersonaEditorDirectly(false);
+                      setShowPersonaModal(true);
+                    }}
+                    title={
+                      activeChatPersona
+                        ? `${personaLabels.modalTitle}: ${activeChatPersona.name}`
+                        : personaLabels.modalTitle
+                    }
+                    aria-label={personaLabels.modalTitle}
+                    className="relative mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-purple-400/35 bg-[#1C1433] text-purple-200 transition-all hover:border-purple-400 hover:brightness-110"
+                  >
+                    {activeChatPersona?.avatarUrl ? (
+                      <img
+                        src={activeChatPersona.avatarUrl}
+                        alt={activeChatPersona.name}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover object-top"
+                      />
+                    ) : (
+                      <User className="h-4.5 w-4.5 text-purple-300" />
+                    )}
+                    {activeChatPersona ? (
+                      <span
+                        className="absolute bottom-0 end-0 h-2.5 w-2.5 rounded-full border border-[#110C1E] bg-emerald-400"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </button>
+
                   <textarea
                     ref={textareaRef}
                     rows={1}
@@ -1741,22 +2322,26 @@ export default function App() {
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      const isTouchPrimary =
+                        typeof window !== 'undefined' &&
+                        window.matchMedia?.('(pointer: coarse)').matches;
+                      if (!isTouchPrimary && e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
                         sendMessage(draft);
                       }
                     }}
                     placeholder={t.composerPlaceholder}
-                    className="max-h-36 min-h-[42px] flex-1 resize-none bg-transparent px-2.5 py-2 text-[14.5px] leading-relaxed text-white outline-none placeholder:text-[#71717A]"
+                    className={`min-h-[44px] max-h-[260px] flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-relaxed text-white outline-none placeholder:text-[#7D749E] ${
+                      isComposerOverflow ? 'overflow-y-auto' : 'overflow-y-hidden'
+                    }`}
                   />
                   <button
                     type="submit"
                     disabled={!draft.trim() || isSending}
-                    className="flex h-10 items-center justify-center gap-2 rounded-xl px-4 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-35 whitespace-nowrap shrink-0"
-                    style={{ backgroundColor: activeCharacter.accentColor }}
+                    className="mb-0.5 flex h-10 w-10 shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#7C3AED] to-[#9333EA] text-xs font-semibold text-white shadow-[0_0_16px_rgba(124,58,237,0.4)] transition-all hover:brightness-110 disabled:opacity-35 sm:w-auto sm:px-4 whitespace-nowrap"
                     aria-label={t.sendButton}
                   >
-                    <Send className="h-3.5 w-3.5" />
+                    <Send className="h-4 w-4" />
                     <span className="hidden sm:inline">{t.sendButton}</span>
                   </button>
                 </form>
@@ -1766,7 +2351,7 @@ export default function App() {
 
           {/* Desktop Context & Identity Drawer */}
           {showContextDesktop ? (
-            <div className="hidden w-[308px] shrink-0 border-s border-white/[0.08] lg:block">
+            <div className="hidden w-[308px] shrink-0 border-s border-purple-500/20 lg:block">
               <ContextDrawer
                 character={activeCharacter}
                 conversation={activeConversation}
@@ -1850,6 +2435,35 @@ export default function App() {
             setEditingCharacter(null);
           }}
           onSave={handleSaveCharacter}
+        />
+      ) : null}
+
+      {showPersonaModal ? (
+        <PersonaModal
+          uiLanguage={uiLanguage}
+          personas={userPersonas}
+          activePersonaId={activeConversation.userPersonaId}
+          initialOpenEditor={openPersonaEditorDirectly}
+          onClose={() => setShowPersonaModal(false)}
+          onSelectForChat={handleSelectChatPersona}
+          onSavePersona={handleSavePersonaProfile}
+          onDeletePersona={handleDeletePersonaProfile}
+        />
+      ) : null}
+
+      {showWelcomeCover ? (
+        <WelcomeCover
+          uiLanguage={uiLanguage}
+          featuredCharacters={featuredCharacters}
+          onEnter={() => setShowWelcomeCover(false)}
+          onStartCharacter={(charId) => {
+            selectCharacter(charId);
+            setShowWelcomeCover(false);
+          }}
+          onOpenCreateCharacter={() => {
+            setEditingCharacter(null);
+            setShowCreateModal(true);
+          }}
         />
       ) : null}
 

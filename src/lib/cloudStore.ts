@@ -161,6 +161,8 @@ function docToCharacterProfile(data: Record<string, unknown>, uiLang: SupportedL
   const roleText = String(data.role ?? '');
   const scenarioText = String(data.scenario ?? '');
   const personalityText = String(data.personality ?? '');
+  const backstoryText = typeof data.backstory === 'string' ? data.backstory : '';
+  const speechStyleText = typeof data.speechStyle === 'string' ? data.speechStyle : '';
   const category = (data.category as CharacterCategory) || 'custom';
   const universe = (data.universe as CharacterUniverse) || 'realistic';
   const visibility = (data.visibility as CharacterVisibility) || 'public';
@@ -175,11 +177,13 @@ function docToCharacterProfile(data: Record<string, unknown>, uiLang: SupportedL
     role: localized(roleText),
     scenario: localized(scenarioText),
     personality: localized(personalityText),
+    ...(backstoryText ? { backstory: localized(backstoryText) } : {}),
+    ...(speechStyleText ? { speechStyle: localized(speechStyleText) } : {}),
     voicePrompt: String(data.voicePrompt ?? ''),
     traits: [localized(universe), localized(category)],
     avatarUrl,
     imageFocus: typeof data.imageFocus === 'number' ? data.imageFocus : 15,
-    accentColor: String(data.accentColor ?? '#1E3A5F'),
+    accentColor: String(data.accentColor ?? '#7C3AED'),
     greetings: localized(greeting),
     starters: {
       ar: ['*أتقدّم خطوةً في المشهد* "تحدّث الآن… ما الذي يجري هنا؟"'],
@@ -191,7 +195,6 @@ function docToCharacterProfile(data: Record<string, unknown>, uiLang: SupportedL
       zh: ['"说说看这儿到底怎么回事？"'],
     },
     isCustom: true,
-    // Keep ownerId attached via non-enumerable or helper map if needed
     ...(typeof data.ownerId === 'string' && uiLang ? {} : {}),
   };
 }
@@ -263,6 +266,8 @@ export async function saveCharacterToCloud(
     role: (char.role[uiLang] ?? char.role.en ?? '').slice(0, 300),
     scenario: (char.scenario[uiLang] ?? char.scenario.en ?? '').slice(0, 2500),
     personality: (char.personality[uiLang] ?? char.personality.en ?? '').slice(0, 1500),
+    backstory: (char.backstory?.[uiLang] ?? char.backstory?.en ?? '').slice(0, 1500),
+    speechStyle: (char.speechStyle?.[uiLang] ?? char.speechStyle?.en ?? '').slice(0, 1500),
     greeting: (char.greetings[uiLang] ?? char.greetings.en ?? '').slice(0, 1500),
     voicePrompt: (char.voicePrompt ?? '').slice(0, 4000),
     avatarUrl,
@@ -270,7 +275,7 @@ export async function saveCharacterToCloud(
       typeof char.imageFocus === 'number'
         ? Math.max(0, Math.min(100, Math.round(char.imageFocus)))
         : 15,
-    accentColor: (char.accentColor || '#1E3A5F').slice(0, 20),
+    accentColor: (char.accentColor || '#7C3AED').slice(0, 20),
     updatedAt: serverTimestamp(),
   };
 

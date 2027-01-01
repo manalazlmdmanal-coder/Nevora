@@ -157,22 +157,22 @@ export function PWAInstallButton({ uiLanguage }: PWAInstallButtonProps) {
         onClick={handleClick}
         aria-label={copy.buttonAria}
         title={copy.buttonAria}
-        className="flex h-9 w-9 items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] text-xs font-medium text-[#F4F4F6] transition-colors hover:bg-white/[0.1] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:w-auto sm:px-2.5"
+        className="flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl border border-purple-500/25 bg-[#130E22] text-xs font-medium text-purple-100 transition-colors hover:border-purple-400/45 hover:bg-[#1B1330] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-400 sm:w-auto sm:px-2.5"
       >
-        <Download className="h-3.5 w-3.5 text-[#D4D4D8]" />
+        <Download className="h-3.5 w-3.5 text-purple-300" />
         <span className="hidden sm:inline">{copy.buttonLabel}</span>
       </button>
 
       {showGuide ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-label={copy.modalTitle}
           onClick={() => setShowGuide(false)}
         >
           <div
-            className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#14161B] p-5 shadow-2xl"
+            className="w-full max-w-sm rounded-2xl border border-purple-500/25 bg-[#110D1B] p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
@@ -180,11 +180,11 @@ export function PWAInstallButton({ uiLanguage }: PWAInstallButtonProps) {
                 <img
                   src="/pwa-192x192.png"
                   alt="NOVERA"
-                  className="h-11 w-11 rounded-xl border border-white/10"
+                  className="h-11 w-11 rounded-xl border border-purple-400/25"
                 />
                 <div>
                   <h3 className="text-sm font-semibold text-white">{copy.modalTitle}</h3>
-                  <p className="mt-0.5 text-xs leading-relaxed text-[#A1A1AA]">
+                  <p className="mt-0.5 text-xs leading-relaxed text-[#B4AED0]">
                     {copy.modalSubtitle}
                   </p>
                 </div>
@@ -193,7 +193,7 @@ export function PWAInstallButton({ uiLanguage }: PWAInstallButtonProps) {
                 type="button"
                 onClick={() => setShowGuide(false)}
                 aria-label={copy.close}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#9CA3AF] hover:bg-white/10 hover:text-white"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#9B93B8] hover:bg-purple-500/15 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -205,9 +205,9 @@ export function PWAInstallButton({ uiLanguage }: PWAInstallButtonProps) {
                 <>
                   <PlatformCard
                     title={copy.iosTitle}
-                    step1Icon={<Share className="h-3.5 w-3.5 text-[#E4E4E7]" />}
+                    step1Icon={<Share className="h-3.5 w-3.5 text-purple-200" />}
                     step1={copy.iosStep1}
-                    step2Icon={<PlusSquare className="h-3.5 w-3.5 text-[#E4E4E7]" />}
+                    step2Icon={<PlusSquare className="h-3.5 w-3.5 text-purple-200" />}
                     step2={copy.iosStep2}
                     highlight
                   />
@@ -223,9 +223,9 @@ export function PWAInstallButton({ uiLanguage }: PWAInstallButtonProps) {
                 <>
                   <PlatformCard
                     title={copy.androidTitle}
-                    step1Icon={<MoreVertical className="h-3.5 w-3.5 text-[#E4E4E7]" />}
+                    step1Icon={<MoreVertical className="h-3.5 w-3.5 text-purple-200" />}
                     step1={copy.androidStep1}
-                    step2Icon={<Smartphone className="h-3.5 w-3.5 text-[#E4E4E7]" />}
+                    step2Icon={<Smartphone className="h-3.5 w-3.5 text-purple-200" />}
                     step2={copy.androidStep2}
                     highlight
                   />
@@ -248,7 +248,7 @@ export function PWAInstallButton({ uiLanguage }: PWAInstallButtonProps) {
                     await install();
                     setShowGuide(false);
                   }}
-                  className="flex-1 rounded-xl bg-white py-2.5 text-xs font-semibold text-[#0C0D10] transition-opacity hover:opacity-90"
+                  className="flex-1 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#9333EA] py-2.5 text-xs font-semibold text-white shadow-[0_0_16px_rgba(124,58,237,0.4)] transition-all hover:brightness-110"
                 >
                   {copy.installNow}
                 </button>
@@ -256,7 +256,7 @@ export function PWAInstallButton({ uiLanguage }: PWAInstallButtonProps) {
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                className="flex-1 rounded-xl border border-white/10 bg-white/[0.06] py-2.5 text-xs font-medium text-white transition-colors hover:bg-white/[0.12]"
+                className="flex-1 rounded-xl border border-purple-500/25 bg-purple-500/10 py-2.5 text-xs font-medium text-white transition-colors hover:bg-purple-500/20"
               >
                 {copy.close}
               </button>
@@ -287,8 +287,8 @@ function PlatformCard({
     <div
       className={`rounded-xl border p-3 ${
         highlight
-          ? 'border-white/20 bg-white/[0.05]'
-          : 'border-white/[0.08] bg-white/[0.02]'
+          ? 'border-purple-400/35 bg-purple-500/10'
+          : 'border-purple-500/15 bg-white/[0.02]'
       }`}
     >
       <div className="text-xs font-semibold text-white">{title}</div>

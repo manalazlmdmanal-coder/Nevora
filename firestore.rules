@@ -77,19 +77,21 @@ service cloud.firestore {
              ]) &&
              data.keys().hasOnly([
                'id', 'ownerId', 'name', 'category', 'universe', 'visibility',
-               'origin', 'role', 'scenario', 'personality', 'greeting',
+               'origin', 'role', 'scenario', 'personality', 'backstory', 'speechStyle', 'greeting',
                'voicePrompt', 'avatarUrl', 'imageFocus', 'accentColor', 'createdAt', 'updatedAt'
              ]) &&
              data.id is string && data.id == charId && isValidId(data.id) &&
              data.ownerId is string && data.ownerId == request.auth.uid &&
              data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
              data.category is string && data.category in ['calm', 'cold', 'fiery', 'chaotic', 'teasing', 'custom'] &&
-             data.universe is string && data.universe in ['anime', 'manhwa', 'celebrity', 'realistic'] &&
+             data.universe is string && data.universe in ['anime', 'manhwa', 'fantasy', 'scifi', 'mystery', 'celebrity', 'realistic'] &&
              data.visibility is string && data.visibility in ['public', 'private'] &&
              (!('origin' in data) || (data.origin is string && data.origin.size() <= 120)) &&
              (!('role' in data) || (data.role is string && data.role.size() <= 300)) &&
              data.scenario is string && data.scenario.size() <= 2500 &&
              data.personality is string && data.personality.size() <= 1500 &&
+             (!('backstory' in data) || (data.backstory is string && data.backstory.size() <= 1500)) &&
+             (!('speechStyle' in data) || (data.speechStyle is string && data.speechStyle.size() <= 1500)) &&
              (!('greeting' in data) || (data.greeting is string && data.greeting.size() <= 1500)) &&
              data.voicePrompt is string && data.voicePrompt.size() <= 4000 &&
              (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 1000 && !data.avatarUrl.matches('^data:.*'))) &&
@@ -228,7 +230,7 @@ service cloud.firestore {
                     && incoming().updatedAt == request.time
                     && incoming().diff(existing()).affectedKeys().hasOnly([
                          'name', 'category', 'universe', 'visibility',
-                         'origin', 'role', 'scenario', 'personality', 'greeting',
+                         'origin', 'role', 'scenario', 'personality', 'backstory', 'speechStyle', 'greeting',
                          'voicePrompt', 'avatarUrl', 'imageFocus', 'accentColor', 'updatedAt'
                        ]);
       allow delete: if isValidId(characterId) && isVerifiedUser() && existing().ownerId == request.auth.uid;

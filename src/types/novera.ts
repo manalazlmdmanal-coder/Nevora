@@ -34,7 +34,16 @@ export type NarrativeStyle = 'story' | 'balanced' | 'casual';
 
 export type CharacterCategory = 'calm' | 'cold' | 'fiery' | 'chaotic' | 'teasing' | 'custom';
 
-export type CharacterUniverse = 'anime' | 'manhwa' | 'celebrity' | 'realistic';
+export type CharacterUniverse =
+  | 'anime'
+  | 'philosopher'
+  | 'cartoon'
+  | 'manhwa'
+  | 'fantasy'
+  | 'scifi'
+  | 'mystery'
+  | 'celebrity'
+  | 'realistic';
 
 export type CharacterMood =
   | 'calm'
@@ -53,7 +62,7 @@ export interface CharacterProfile {
   name: string;
   /** Bold personality archetype for quick discovery and voice tuning */
   category: CharacterCategory;
-  /** Story world: anime, manhwa, celebrity, realistic */
+  /** Story world: anime, manhwa, fantasy, scifi, mystery, celebrity, realistic */
   universe: CharacterUniverse;
   /** Whether the character is listed as public or private */
   visibility?: CharacterVisibility;
@@ -65,6 +74,10 @@ export interface CharacterProfile {
   role: LocalizedText;
   /** Personality description localized to UI language */
   personality: LocalizedText;
+  /** Character backstory / past history */
+  backstory?: LocalizedText;
+  /** Character speaking mannerisms & vocal habits */
+  speechStyle?: LocalizedText;
   /** Speech rhythm & attitude instructions used in system prompt */
   voicePrompt: string;
   /** Default temperament tags (rendered as quiet unboxed inline metadata) */
@@ -80,6 +93,13 @@ export interface CharacterProfile {
   greetings: LocalizedText;
   /** Is this a user-created character? */
   isCustom?: boolean;
+}
+
+export interface ReplyChoiceOption {
+  content: string;
+  language: SupportedLanguage;
+  mood: CharacterMood;
+  toneTag?: string;
 }
 
 export interface MessageNuance {
@@ -103,8 +123,18 @@ export interface ChatMessage {
   switchedFrom?: SupportedLanguage;
   /** Confidence when auto-detected */
   detectionConfidence?: 'high' | 'medium' | 'low';
+  /** Multiple selectable character reply alternatives returned together */
+  alternatives?: ReplyChoiceOption[];
   /** Cached natural translations/nuance notes keyed by target UI language */
   nuances?: Partial<Record<SupportedLanguage, MessageNuance>>;
+}
+
+export interface UserPersonaProfile {
+  id: string;
+  name: string;
+  description: string;
+  avatarUrl?: string;
+  isDefault?: boolean;
 }
 
 export interface ConversationRecord {
@@ -122,13 +152,23 @@ export interface ConversationRecord {
   memoryNotes: string;
   /** Optional user persona (name, role, relationship) kept inside this chat */
   userPersona?: string;
+  /** Optional linked saved UserPersonaProfile ID for this conversation */
+  userPersonaId?: string;
   /** Number of messages summarized into long-term memory */
   lastSummarizedCount?: number;
   messages: ChatMessage[];
   updatedAt: string;
 }
 
-export type ActiveView = 'studio' | 'characters' | 'languages';
+export type ActiveView =
+  | 'home'
+  | 'favorites'
+  | 'chats'
+  | 'studio'
+  | 'characters'
+  | 'search'
+  | 'account'
+  | 'googleChat';
 
 export type ReadingScale = 'sm' | 'md' | 'lg';
 
